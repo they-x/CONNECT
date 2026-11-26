@@ -16,7 +16,9 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
   peut le lire pour vérifier une configuration sans afficher les valeurs.
 - Ne jamais se connecter ni créer de compte avec des mots de passe fournis par l'utilisateur. Le premier admin est créé
   par le propriétaire (`connect-cli create-user … --admin`).
-- **Pas d'exposition web sans le propriétaire** : c'est lui qui branche le domaine et le reverse proxy.
+- En production sur **https://connect.inferi.fr** depuis le 2026-11-26 (Cloudflare → Zoraxy 192.168.1.173 → VM) avec
+  les comptes repris de DISTRACT : toute mise en service touche de vrais comptes. Domaine, Zoraxy et Cloudflare = le
+  propriétaire.
 - Identité visuelle = celle de DISTRACT (noir `#0A0A0A`, blanc, rouge `#E52222`, Doto / Space Mono / Inter, trame de
   points, surfaces plates à trait fin, pilule blanche active). Logo : `brand/make.py` (`npm run brand`).
 
@@ -38,11 +40,17 @@ Tests de bout en bout (scripts de session, hors dépôt) : instance jetable sur 
 (utilisateur `connect`, `PORT=3101`, `HOST=127.0.0.1`, `CONNECT_URL=http://localhost:3101`,
 `DATA_DIR=/var/lib/connect/test` vidé, `AUTH_SECRET` jetable, `ALLOW_HTTP_REDIRECT_HOSTS=127.0.0.1`), admin de test créé
 par le CLI dans cette base, tunnel `ssh -N -L 3101:127.0.0.1:3101 root@192.168.1.25`. Interface : puppeteer-core +
-chrome-headless-shell, authentificateur WebAuthn virtuel par CDP. Tout arrêter et supprimer à la fin.
+chrome-headless-shell, authentificateur WebAuthn virtuel par CDP. Tout arrêter et supprimer à la fin. Ne jamais lancer ces tests sur la base de prod.
+
+Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, URL d'autorisation Google / Discord
+(Google refuse d'emblée une adresse de retour non déclarée ; Discord seulement après connexion).
 
 ## Pièges
 
 - Émetteur = `<CONNECT_URL>/api/auth` : changer `CONNECT_URL` invalide les jetons émis et les passkeys.
+- Pare-feu nftables : le port 3100 n'accepte que Zoraxy (192.168.1.173) et `lo`. Si Zoraxy change d'adresse, mettre à
+  jour `/etc/nftables.conf` et `TRUST_PROXY` ensemble, sinon le site tombe ou les IP clientes deviennent fausses.
+- Env : écrire les valeurs sans les afficher (fusion par script, sauvegarde `.avant-…`) ; le fichier reste `root:connect` 640.
 - Client OIDC *web* : retour https obligatoire ; http seulement pour les hôtes de `ALLOW_HTTP_REDIRECT_HOSTS` (essais).
 - Une app à secret s'identifie dans `Authorization`, pas dans le corps : dans un hook de `/oauth2/token`, lire l'app sur
   la ligne du jeton, jamais `body.client_id`.

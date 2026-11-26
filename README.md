@@ -4,7 +4,7 @@ Identité et connexion unique (SSO) des apps inferi.fr : un compte, une connexio
 pour DISTRACT et les apps à venir. Service à part de DISTRACT (sa propre machine, sa propre base, ses propres secrets).
 
 - Machine : VM Debian 13 **192.168.1.25** (`ssh root@192.168.1.25`, clé), service `connect`, port **3100**.
-- Adresse en réseau local : `http://192.168.1.25:3100` (pas encore exposé sur le web).
+- En production : **https://connect.inferi.fr** (Cloudflare → Zoraxy → VM). Port 3100 fermé au reste du réseau.
 - Émetteur OIDC : `<CONNECT_URL>/api/auth` ; découverte aussi à la racine (`/.well-known/openid-configuration`).
 
 ## Ce que fait CONNECT.
@@ -117,12 +117,28 @@ jointe par un tunnel SSH ; elles ne sont pas dans le dépôt (scripts de session
   pages du compte et de l'administration, création d'une app, consentement, page `/device`, QR entre deux navigateurs,
   inscription sur téléphone, accès refusé, aucune erreur JavaScript ni CSP.
 
-## Exposer sur le web (à faire par le propriétaire)
+## Production (depuis le 2026-11-26)
 
-1. Nom de domaine (ex. `connect.inferi.fr`) → reverse proxy → `192.168.1.25:3100`.
-2. Dans `/etc/connect/connect.env` : `CONNECT_URL=https://…` (cookies `Secure` d'office), `TRUST_PROXY=<IP du proxy>`,
-   `ALLOW_HTTP_REDIRECT_HOSTS=` vide ; si besoin `PASSKEY_RP_ID`. Puis `systemctl restart connect`.
-3. hCaptcha (`HCAPTCHA_*`), e-mails (SMTP ou Resend : codes, mots de passe oubliés), Discord / Google (adresses de
-   retour `https://…/api/auth/callback/discord` et `/google`).
-4. **Changer `CONNECT_URL` change l'émetteur** : les jetons déjà émis deviennent invalides, les passkeys créées sous
-   l'ancien nom d'hôte ne marchent plus. À faire avant d'ouvrir aux utilisateurs.
+- **https://connect.inferi.fr** : Cloudflare (proxy) → Zoraxy 192.168.1.173 → VM `192.168.1.25:3100`.
+- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=192.168.1.173`,
+  `ALLOW_HTTP_REDIRECT_HOSTS` vide. hCaptcha, Discord, Google et SMTP reprennent les identifiants de DISTRACT
+  (expéditeur affiché « CONNECT. ») ; état avant la mise en prod gardé dans `/etc/connect/connect.env.avant-prod`.
+- Pare-feu (`/etc/nftables.conf`) : port 3100 ouvert à Zoraxy et à la machine seulement (`http://192.168.1.25:3100`
+  ne répond plus depuis le réseau local). SSH non filtré.
+- Adresses de retour à déclarer chez les fournisseurs : `https://connect.inferi.fr/api/auth/callback/google` et
+  `…/callback/discord` ; domaine `connect.inferi.fr` autorisé dans hCaptcha.
+- **Changer `CONNECT_URL` change l'émetteur** : jetons émis invalides, passkeys inutilisables. Ne plus y toucher.
+
+## Reprise des comptes de DISTRACT (2026-11-26)
+
+66 comptes repris avec leurs numéros (le `sub` OIDC = numéro du compte DISTRACT), rôles (4 admins), mots de passe
+(empreintes copiées : Better Auth, bcrypt d'Oculus, ancien `scrypt$` — les trois formats vérifiés par une connexion
+réelle avant la reprise), 49 liaisons Google et 1 Discord. Pas de 2FA dans DISTRACT. Passkeys non reprises (2 comptes :
+liées à `distract.inferi.fr`). Le compte 1 avait déjà été créé dans CONNECT. : il garde ce mot de passe et a reçu ses
+liaisons.
+
+L'import se relance sans risque (`connect-cli import-distract`) : il ajoute les comptes créés depuis dans DISTRACT et les
+liaisons manquantes, sans toucher aux comptes déjà là. Tant que DISTRACT gère encore ses propres connexions, un mot de
+passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT,
+envoyée par `tar | ssh` vers `/var/lib/connect/import` (0700, utilisateur `connect`), avec `/var/lib/distract/auth.secret`
+pour la 2FA ; tout supprimer après l'import.

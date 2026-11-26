@@ -54,6 +54,14 @@ export async function importDistract(file: string, distractSecret: string | null
     for (const u of users) {
       const here = db.prepare('SELECT id, email FROM "user" WHERE id = ? OR lower(email) = lower(?)').all(u.id, u.email) as { id: number; email: string }[]
       if (here.some((h) => h.id === u.id && h.email.toLowerCase() === u.email.toLowerCase())) {
+        // Compte déjà là (créé à la main dans CONNECT.) : son mot de passe reste, ses liaisons Discord / Google manquantes s'ajoutent
+        for (const a of accounts.filter((x) => x.userId === u.id && x.providerId !== 'credential')) {
+          const known = db.prepare('SELECT 1 FROM account WHERE userId = ? AND providerId = ?').get(u.id, a.providerId)
+          const taken = db.prepare('SELECT 1 FROM account WHERE providerId = ? AND accountId = ?').get(a.providerId, a.accountId)
+          if (known || taken) continue
+          db.prepare('INSERT INTO account (accountId, providerId, userId, scope, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)').run(a.accountId, a.providerId, u.id, a.scope, a.createdAt, a.updatedAt)
+          report.linked++
+        }
         report.skipped++
         continue
       }
