@@ -1,0 +1,54 @@
+{
+  "name": "connect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect des apps inferi.fr",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:web": "vite --config web/vite.config.ts",
+    "dev:server": "node --watch --experimental-strip-types server/src/index.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "build:server": "node server/build.mjs",
+    "build": "npm run build:web && npm run build:server",
+    "check": "tsc -p server/tsconfig.json && tsc -p web/tsconfig.json",
+    "brand": "python3 brand/make.py"
+  },
+  "dependencies": {
+    "@better-auth/oauth-provider": "^1.7.7",
+    "@better-auth/passkey": "^1.7.7",
+    "@fastify/static": "^10.1.5",
+    "bcryptjs": "^3.0.2",
+    "better-auth": "^1.7.7",
+    "better-sqlite3": "^12.4.1",
+    "fastify": "^5.12.7",
+    "nodemailer": "10.1.4",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/react-query": "^5.104.1",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.18.8",
+    "@types/nodemailer": "^7.0.4",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^6.1.1",
+    "esbuild": "^0.28.0",
+    "lucide-react": "^1.54.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "react-router": "^8.4.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "~5.9.3",
+    "vite": "^8.3.0"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "esbuild@0.28.2": true
+  }
+}
