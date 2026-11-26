@@ -1,0 +1,58 @@
+# CLAUDE.md — CONNECT.
+
+Mémo de travail pour Claude : règles, procédures et pièges. **À tenir à jour** dans la même session dès qu'une
+procédure, une adresse ou un piège change. Fonctionnement et commandes : `README.md`.
+
+## Règles de travail
+
+- **Toujours répondre en français.** Commentaires de code et messages de commit en français aussi (titre, corps en liste).
+- Dépôt **séparé de DISTRACT** (`Lunaris-AC/DISTRACT`) : CONNECT. a sa machine, sa base et ses secrets. DISTRACT en sera
+  un client OIDC comme les autres ; rien de DISTRACT n'est importé ici (copies assumées : `clientIp.ts`, `HCaptcha.tsx`).
+- Une branche par sujet, PR vers `master` ; c'est le propriétaire du dépôt qui fusionne (ne jamais fusionner ni activer
+  l'auto-merge).
+- **Déployer** : autorisé quand c'est la suite logique d'un travail demandé, avec `./deploy/deploy.sh` (build local,
+  envoi, retour arrière si `/api/health` échoue) ; vérifier les journaux après.
+- **Secrets** : jamais dans le dépôt, le front ou le chat. Ils vivent dans `/etc/connect/connect.env` sur la VM ; Claude
+  peut le lire pour vérifier une configuration sans afficher les valeurs.
+- Ne jamais se connecter ni créer de compte avec des mots de passe fournis par l'utilisateur. Le premier admin est créé
+  par le propriétaire (`connect-cli create-user … --admin`).
+- **Pas d'exposition web sans le propriétaire** : c'est lui qui branche le domaine et le reverse proxy.
+- Identité visuelle = celle de DISTRACT (noir `#0A0A0A`, blanc, rouge `#E52222`, Doto / Space Mono / Inter, trame de
+  points, surfaces plates à trait fin, pilule blanche active). Logo : `brand/make.py` (`npm run brand`).
+
+## Infra
+
+- VM Debian 13 **192.168.1.25** (`ssh root@192.168.1.25`, clé ; si SSH échoue hors de la maison, demander au
+  propriétaire d'activer le VPN). Service `connect` (utilisateur `connect`, port 3100), Node 22 dans `/usr/local/bin`,
+  base `/var/lib/connect/connect.db` (SQLite WAL), sauvegarde 04:10 (`connect-backup.timer`, 14 jours),
+  versions dans `/opt/connect/releases`, lien `/opt/connect/current`.
+- Lire la base : `cd /opt/connect/current && node -e 'const D=require("better-sqlite3"); …'` (`{readonly:true}`).
+
+## Vérifier
+
+```bash
+npm run check && npm run build
+```
+
+Tests de bout en bout (scripts de session, hors dépôt) : instance jetable sur la VM via `systemd-run --unit=connect-test`
+(utilisateur `connect`, `PORT=3101`, `HOST=127.0.0.1`, `CONNECT_URL=http://localhost:3101`,
+`DATA_DIR=/var/lib/connect/test` vidé, `AUTH_SECRET` jetable, `ALLOW_HTTP_REDIRECT_HOSTS=127.0.0.1`), admin de test créé
+par le CLI dans cette base, tunnel `ssh -N -L 3101:127.0.0.1:3101 root@192.168.1.25`. Interface : puppeteer-core +
+chrome-headless-shell, authentificateur WebAuthn virtuel par CDP. Tout arrêter et supprimer à la fin.
+
+## Pièges
+
+- Émetteur = `<CONNECT_URL>/api/auth` : changer `CONNECT_URL` invalide les jetons émis et les passkeys.
+- Client OIDC *web* : retour https obligatoire ; http seulement pour les hôtes de `ALLOW_HTTP_REDIRECT_HOSTS` (essais).
+- Une app à secret s'identifie dans `Authorization`, pas dans le corps : dans un hook de `/oauth2/token`, lire l'app sur
+  la ligne du jeton, jamais `body.client_id`.
+- Appairage par code : la page `/device` doit appeler `GET /api/auth/device?user_code=` avec la session avant
+  `/device/approve` (« Device code has not been claimed ») ; interrogation toutes les 5 s au moins (`slow_down`).
+- `/oauth2/authorize` appelé par `fetch` répond `{redirect, url}` en JSON, pas en 302.
+- `twoFactor.enable` : passer `method: 'totp'` ; `unlinkAccount` prend `accountId` (id de la ligne `account`).
+- `adminCreateOAuthClient` / `adminUpdateOAuthClient` sont réservés au serveur.
+- Connexion et déconnexion rechargent la page entière (`location.replace`) : sinon l'ancienne session survit dans le cache.
+- Tests d'interface : `innerText` renvoie les étiquettes `mono-label` en capitales (comparer sans la casse).
+- npm 11 : scripts d'installation autorisés dans `allowScripts` de `package.json` (better-sqlite3, esbuild).
+- Service : `RestrictAddressFamilies` doit garder `AF_NETLINK` (sinon `uv_interface_addresses` plante au démarrage).
+- Fichiers écrits par Python sous Windows = CRLF : un script shell envoyé à la VM casse. Normaliser en LF.

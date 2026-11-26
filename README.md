@@ -60,7 +60,6 @@ toutes les variables sont documentées dans `deploy/connect.env.example`). Versi
 ## Commandes
 
 ```bash
-cd connect
 npm ci
 npm run check            # TypeScript serveur et web
 npm run build            # web/dist + server/dist

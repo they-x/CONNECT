@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prépare une machine Debian neuve pour CONNECT. (à lancer en root, une seule fois ; sans effet si c'est déjà fait).
-#   ssh root@machine 'sh -s' < connect/deploy/install.sh
+#   ssh root@machine 'sh -s' < deploy/install.sh
 # Variables : CONNECT_URL (défaut http://<ip>:3100), NODE_VERSION (défaut 22.23.4)
 set -eu
 

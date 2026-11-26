@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compile CONNECT. ici, l'envoie sur la machine et l'active, avec retour arrière si la santé échoue.
-#   ./connect/deploy/deploy.sh [root@192.168.1.25]
+#   ./deploy/deploy.sh [root@192.168.1.25]
 # La machine doit avoir été préparée par install.sh.
 set -eu
 
