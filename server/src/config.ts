@@ -51,6 +51,24 @@ export const config = {
   /** Invitations qu'un compte (non admin) peut émettre par semaine ; 0 = réservé aux admins */
   invitesPerWeek: Number(env.INVITES_PER_WEEK ?? 3),
   timeZone: env.CONNECT_TZ ?? 'Europe/Paris',
+  /** Inscription : « open » = chacun crée son compte (l'accès aux apps reste à part), « invite » = sur invitation seulement */
+  signup: env.SIGNUP === 'invite' ? ('invite' as const) : ('open' as const),
+  /**
+   * Apps maison reliées à CONNECT. (SERVICE_APPS=distract,…) : chacune a son jeton d'API de service
+   * (SERVICE_TOKEN_<ID>, qui signe aussi les événements qu'elle reçoit) et l'adresse de son webhook (EVENT_HOOK_<ID>).
+   */
+  serviceApps: list(env.SERVICE_APPS).map((clientId) => {
+    const key = clientId.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+    return { clientId, token: env[`SERVICE_TOKEN_${key}`] || null, hook: env[`EVENT_HOOK_${key}`] || null }
+  }),
+  /** Apps qu'une connexion par QR code (accès prêté) peut ouvrir : l'app reçoit un accès qui finit à la même date */
+  qrClients: list(env.QR_CLIENTS),
+  /**
+   * App Links Android : les QR codes de connexion (/link) s'ouvrent dans ces apps (ex. DISTRACT, qui les valide au nom du
+   * compte). Paquets et empreintes SHA-256 du certificat de signature, publiés dans /.well-known/assetlinks.json
+   */
+  androidPackages: list(env.ANDROID_APP_PACKAGES),
+  androidCertSha256: list(env.ANDROID_CERT_SHA256),
 }
 
 export type MailConfig = NonNullable<ReturnType<typeof mailConfig>>

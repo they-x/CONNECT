@@ -14,8 +14,34 @@ automatique compris), double authentification (application TOTP, code par e-mail
 (liaison d'un compte existant, jamais de création), connexion par **QR code** (un appareil déjà connecté prête l'accès
 pour 1 h à 30 j ; session restreinte : pas d'administration, de mot de passe, d'invitation…).
 
-**Inscription sur invitation** seulement (clés `cx_…` à usage unique, 7 jours, 3 par semaine et par compte ; les admins
-sans limite).
+**Inscription libre** (`SIGNUP=open`, captcha, mots de passe fuités refusés) : un compte ne donne accès à rien de fermé.
+`SIGNUP=invite` remet l'inscription sur invitation.
+
+**Accès aux apps** (le cœur du modèle) :
+
+- **règle par app** : ouverte (tout compte valide, accès noté à la première venue), sur invitation, sur demande (bouton
+  « Demander l'accès », un admin accepte ou refuse, e-mail à l'acceptation), admins seulement, fermée ; exigences
+  (adresse vérifiée, 2FA) ; qui invite (membres dans un quota par semaine, ou admins de l'app) ; durée d'un accès donné
+  par invitation ; conservation de l'activité ;
+- **accès accordés** (`app_grants`) : un compte, une app, un **rôle dans l'app** (`user` / `admin`, distinct du rôle de
+  CONNECT.), une origine (invitation, admin, demande, reprise, app ouverte), une fin éventuelle ; les admins de CONNECT.
+  entrent partout (sauf app fermée) avec le rôle que l'app leur donne ;
+- **groupes** (Famille, Amis…) : accès en bloc à des apps (avec un rôle) ; liste transmise aux apps (`groups`) ;
+- **invitations** = clés qui ouvrent une ou plusieurs apps (rôle, groupe, 1 à 100 utilisations, durée d'accès réservés
+  aux admins de l'app), page publique `/invite/<clé>` (créer un compte ou l'ajouter à un compte existant) ; clés
+  `d1.…` de DISTRACT reprises ;
+- l'accès est contrôlé à l'autorisation, à l'appairage, **à la délivrance de chaque jeton** et à chaque renouvellement ;
+  un accès retiré ou expiré coupe les jetons de l'app et prévient les apps maison ;
+- revendications du jeton d'identité : `role` (CONNECT.), `app_role` (app qui demande), `groups`.
+
+**Apps maison** (`SERVICE_APPS`, ex. DISTRACT) : API de service par app (`/api/service/*`, jeton `SERVICE_TOKEN_<ID>`) :
+copie des comptes avec leur accès, administration de l'accès à l'app au nom d'un de ses admins, invitations au nom d'un
+compte, QR validés depuis l'app, lecture d'une session (`sid` : fin d'un accès prêté, date de connexion), **activité**
+des utilisateurs ; **événements signés** vers l'app (`EVENT_HOOK_<ID>`, HMAC du jeton, file SQLite `rp_events`, ordre
+gardé, nouvel essai jusqu'à 7 jours) : compte créé / modifié (avec son accès), supprimé, accès à couper.
+
+**Activité** : chaque app envoie ce que font ses utilisateurs ; « Activité » du compte, fiche d'un compte et
+« Activité des apps » pour les admins.
 
 **Fournisseur OIDC** (Better Auth + `@better-auth/oauth-provider`) :
 
@@ -32,11 +58,13 @@ d'accès pour les appareils appairés : 1, 7 ou 30 jours). Ses jetons sont déta
 autorisée et se coupent par appareil, au changement de mot de passe, au retrait du droit ou à la suspension du compte.
 
 **Compte** (`/`) : vue d'ensemble, Sécurité (profil, mot de passe, 2FA, passkeys, comptes reliés), Appareils (sessions
-de navigateur et apps), Apps autorisées, Activité (journal du compte), Invitations.
+de navigateur et apps), Apps (mes apps et rôle, apps à rejoindre ou à demander, autorisations), Activité (journal du
+compte et activité dans les apps), Invitations (utiliser une clé, inviter à des apps).
 
 **Administration** (`/admin`, rôle admin) : tableau de bord, comptes (rôle, mot de passe, sessions, suspension,
-suppression, 2FA, passkeys, appareils), apps clientes (création, adresses de retour, secret renouvelé, accès,
-consentement, suppression), invitations, journal complet (connexions, échecs, actions sensibles ; gardé un an).
+suppression, 2FA, passkeys, appareils, accès aux apps, groupes, activité), apps clientes (création, adresses de retour,
+secret renouvelé, règle d'accès, comptes et groupes admis, demandes, consentement, suppression), groupes, demandes
+d'accès, invitations, activité des apps, journal complet (connexions, échecs, actions sensibles ; gardé un an).
 
 ## Architecture
 
@@ -84,9 +112,13 @@ connect-cli create-user <email> <nom> [--admin]      # mot de passe demandé au 
 connect-cli set-password <email>
 connect-cli set-role <email> <user|admin>
 connect-cli invite [--email x] [--note y]
-connect-cli create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent]
+connect-cli create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent] [--logout adresse]… [--mode invite]
+connect-cli rename-client <client_id> <id-lisible>          # avant tout jeton (ex. distract)
 connect-cli list-clients
-connect-cli import-distract <distract.db> [--secret-file fichier]
+connect-cli policy <app> <open|invite|request|admins|closed>
+connect-cli grant <email> <app> [user|admin]   ·   connect-cli revoke <email> <app>
+connect-cli invite [--app id]… [--admin] [--uses n] [--email x] [--note y]
+connect-cli import-distract <distract.db> [--secret-file fichier] [--client distract]
 ```
 
 **Premier compte admin** : c'est le propriétaire qui le crée lui-même (`connect-cli create-user … --admin`), ou
@@ -142,3 +174,12 @@ liaisons manquantes, sans toucher aux comptes déjà là. Tant que DISTRACT gèr
 passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT,
 envoyée par `tar | ssh` vers `/var/lib/connect/import` (0700, utilisateur `connect`), avec `/var/lib/distract/auth.secret`
 pour la 2FA ; tout supprimer après l'import.
+
+## DISTRACT client de CONNECT. (2026-11-27)
+
+- App `distract` (web, de confiance, sur invitation) : retour `https://distract.inferi.fr/api/auth/connect/callback`,
+  retour après déconnexion `https://distract.inferi.fr/login?out=1`. `SERVICE_APPS=distract`,
+  `EVENT_HOOK_DISTRACT=http://192.168.1.4:3000/internal/connect/events` (réseau local, sans proxy), `QR_CLIENTS=distract`,
+  App Links des QR (`ANDROID_APP_PACKAGES`, `ANDROID_CERT_SHA256`).
+- Les 66 comptes de DISTRACT ont un accès « reprise » (admins de DISTRACT = admins de l'app), ses invitations en cours
+  restent valables. DISTRACT garde une copie des comptes (événements + rattrapage) et envoie l'activité.

@@ -37,6 +37,13 @@ export type AuditKind =
   | 'admin_client_deleted'
   | 'admin_client_secret'
   | 'admin_client_access'
+  | 'admin_access_granted'
+  | 'admin_access_revoked'
+  | 'admin_policy_changed'
+  | 'admin_group_changed'
+  | 'access_requested'
+  | 'access_request_decided'
+  | 'invite_redeemed'
 
 interface Entry {
   userId?: number | string | null

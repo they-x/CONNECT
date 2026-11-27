@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { Shell } from '@/components/Shell'
 import { ActivityPage, AppsPage, DevicesPage, InvitesPage, OverviewPage, SecurityPage } from '@/pages/Account'
+import { AdminActivityPage, AdminGroupPage, AdminGroupsPage, AdminRequestsPage, InvitePage } from '@/pages/Access'
 import { AdminAuditPage, AdminClientPage, AdminClientsPage, AdminInvitesPage, AdminOverviewPage, AdminUserPage, AdminUsersPage } from '@/pages/Admin'
 import { LoginPage } from '@/pages/Login'
 import { AccessDeniedPage, ConsentPage, DevicePage, ForgotPasswordPage, HelpPage, LinkPage, NotFound, RegisterPage, ResetPasswordPage } from '@/pages/Public'
@@ -14,6 +15,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <RegisterPage /> },
+  { path: '/invite/:key', element: <InvitePage /> },
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/consent', element: <ConsentPage /> },
@@ -36,6 +38,10 @@ const router = createBrowserRouter([
       { path: '/admin/apps', element: <AdminClientsPage /> },
       { path: '/admin/apps/:id', element: <AdminClientPage /> },
       { path: '/admin/invitations', element: <AdminInvitesPage /> },
+      { path: '/admin/groupes', element: <AdminGroupsPage /> },
+      { path: '/admin/groupes/:id', element: <AdminGroupPage /> },
+      { path: '/admin/demandes', element: <AdminRequestsPage /> },
+      { path: '/admin/activite', element: <AdminActivityPage /> },
       { path: '/admin/journal', element: <AdminAuditPage /> },
     ],
   },

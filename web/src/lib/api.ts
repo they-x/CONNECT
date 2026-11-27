@@ -32,5 +32,7 @@ export interface Features {
   issuer: string
   qrDurations: number[]
   deviceDurations: number[]
+  qrClients: string[]
+  signup: 'open' | 'invite'
 }
 export const getFeatures = () => api<Features>('/features')
