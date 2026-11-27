@@ -61,7 +61,7 @@ Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, 
   `/device/approve` (« Device code has not been claimed ») ; interrogation toutes les 5 s au moins (`slow_down`).
 - `/oauth2/authorize` appelé par `fetch` répond `{redirect, url}` en JSON, pas en 302.
 - `twoFactor.enable` : passer `method: 'totp'` ; `unlinkAccount` prend `accountId` (id de la ligne `account`).
-- `adminCreateOAuthClient` / `adminUpdateOAuthClient` sont réservés au serveur.
+- `adminCreateOAuthClient` / `adminUpdateOAuthClient` sont réservés au serveur et exigent en plus la session d'un admin (1.7.28).
 - Connexion et déconnexion rechargent la page entière (`location.replace`) : sinon l'ancienne session survit dans le cache.
 - Tests d'interface : `innerText` renvoie les étiquettes `mono-label` en capitales (comparer sans la casse).
 - npm 11 : scripts d'installation autorisés dans `allowScripts` de `package.json` (better-sqlite3, esbuild).
