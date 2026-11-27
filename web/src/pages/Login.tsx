@@ -170,8 +170,8 @@ export function LoginPage() {
             <Button onClick={withPasskey} className="w-full justify-center">
               <KeyRound size={17} /> Avec une passkey
             </Button>
-            {/* Une autorisation OIDC suppose une connexion complète sur ce navigateur */}
-            {!oidc && (
+            {/* Une autorisation OIDC suppose une connexion complète, sauf vers une app maison qui accepte un accès prêté */}
+            {(!oidc || (cfg.data?.qrClients ?? []).includes(params.get('client_id') ?? '')) && (
               <Button onClick={() => (setError(null), setStep('qr'))} className="w-full justify-center">
                 <QrCode size={17} /> Avec un QR code
               </Button>
@@ -189,7 +189,7 @@ export function LoginPage() {
           </div>
           <div className="mt-6 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[14px] text-muted">
             <Link className="hover:text-text hover:underline" to={`/register${oidc ? location.search : ''}`}>
-              J’ai une invitation
+              {cfg.data?.signup === 'invite' ? 'J’ai une invitation' : 'Créer un compte'}
             </Link>
             {cfg.data?.mail && (
               <Link className="hover:text-text hover:underline" to="/forgot-password">

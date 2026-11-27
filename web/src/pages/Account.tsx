@@ -6,10 +6,11 @@ import QRCode from 'qrcode'
 import { useState, type FormEvent } from 'react'
 import { Link, useOutletContext } from 'react-router'
 import type { Me } from '@/components/Shell'
-import { Button, Card, CardHead, Copy, Dot, Empty, ErrorLine, Field, Modal, PageTitle, Pill, Row, Spinner, Stat, Toggle } from '@/components/ui'
+import { Button, Card, CardHead, Copy, Empty, ErrorLine, Field, Modal, PageTitle, Pill, Row, Spinner, Stat, Toggle } from '@/components/ui'
 import { api, getFeatures } from '@/lib/api'
 import { authClient, authErrorMessage } from '@/lib/auth'
 import { ago, auditText, date, dateTime, device } from '@/lib/format'
+import { AppActivityList, InviteForm, MyAppsCard, RedeemCard, type InvitesData } from './Access'
 
 const useMeCtx = () => useOutletContext<Me>()
 const useRefreshMe = () => {
@@ -581,9 +582,15 @@ export function AppsPage() {
   return (
     <>
       <PageTitle label="Compte" title="Apps">
-        Les applications que tu as autorisées à utiliser ton compte. Retirer l’accès déconnecte tous leurs appareils ; elles redemanderont ton accord.
+        Les apps où ton compte entre, celles que tu peux rejoindre, et celles que tu as autorisées à utiliser ton compte.
       </PageTitle>
+      <div className="mb-4 grid gap-4">
+        <MyAppsCard />
+      </div>
       <Card>
+        <CardHead label="Autorisations" title="Apps autorisées">
+          Retirer l’autorisation déconnecte tous leurs appareils ; elles redemanderont ton accord.
+        </CardHead>
         {!apps.data ? (
           <Spinner />
         ) : apps.data.length ? (
@@ -622,7 +629,18 @@ export function ActivityPage() {
       <PageTitle label="Compte" title="Activité">
         Connexions et changements de sécurité de ton compte (un an d’historique). Une ligne que tu ne reconnais pas ? Change ton mot de passe et ferme les sessions inconnues.
       </PageTitle>
-      <Card>{activity.data ? <AuditList rows={activity.data} /> : <Spinner />}</Card>
+      <div className="grid gap-4">
+        <Card>
+          <CardHead label="Sécurité" title="Compte" />
+          {activity.data ? <AuditList rows={activity.data} /> : <Spinner />}
+        </Card>
+        <Card>
+          <CardHead label="Apps" title="Dans les apps">
+            Ce que les apps notent de ton utilisation (connexions, lectures…), gardé quelques mois selon l’app.
+          </CardHead>
+          <AppActivityList path="/me/app-activity" />
+        </Card>
+      </div>
     </>
   )
 }
@@ -638,10 +656,14 @@ interface Invite {
   usedBy: number | null
   usedAt: number | null
   revokedAt: number | null
+  apps?: string[]
+  appNames?: string[]
+  maxUses?: number
+  uses?: number
 }
 
 export function inviteState(i: Invite) {
-  if (i.usedAt) return { label: 'Utilisée', tone: 'ok' as const }
+  if ((i.maxUses ?? 1) > 1 ? (i.uses ?? 0) >= (i.maxUses ?? 1) : !!i.usedAt) return { label: 'Utilisée', tone: 'ok' as const }
   if (i.revokedAt) return { label: 'Annulée', tone: 'neutral' as const }
   if (i.expiresAt < Date.now()) return { label: 'Expirée', tone: 'neutral' as const }
   return { label: 'En attente', tone: 'white' as const }
@@ -650,49 +672,18 @@ export function inviteState(i: Invite) {
 export function InvitesPage() {
   const me = useMeCtx()
   const qc = useQueryClient()
-  const list = useQuery({ queryKey: ['invites'], queryFn: () => api<{ quota: Me['invites']; invites: Invite[] }>('/me/invites') })
-  const [email, setEmail] = useState('')
-  const [note, setNote] = useState('')
-  const [created, setCreated] = useState<{ url: string; emailSent: boolean } | null>(null)
-  const create = useMutation({
-    mutationFn: () => api<{ url: string; emailSent: boolean }>('/me/invites', { json: { email: email.trim(), note: note.trim() || undefined } }),
-    onSuccess: (r) => {
-      setCreated(r)
-      setEmail('')
-      setNote('')
-      void qc.invalidateQueries({ queryKey: ['invites'] })
-    },
-  })
+  const list = useQuery({ queryKey: ['invites'], queryFn: () => api<InvitesData & { invites: Invite[] }>('/me/invites') })
   const revoke = useMutation({ mutationFn: (id: number) => api(`/me/invites/${id}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['invites'] }) })
-  const q = list.data?.quota ?? me.invites
   return (
     <>
       <PageTitle label="Compte" title="Invitations">
-        L’inscription se fait sur invitation. Une invitation sert une fois et reste valable 7 jours.
+        Une invitation ouvre une ou plusieurs apps. Elle reste valable 7 jours ; le lien sert à créer un compte ou à ajouter l’accès à un compte existant.
       </PageTitle>
       <div className="grid gap-4">
+        <RedeemCard />
         <Card>
-          <CardHead label="Nouvelle invitation" title="Inviter quelqu’un" right={q.left == null ? <Pill tone="white">Illimité</Pill> : <Pill>{q.left} restante{q.left > 1 ? 's' : ''} cette semaine</Pill>} />
-          <form onSubmit={(e) => (e.preventDefault(), create.mutate())} className="grid grid-cols-[1fr_1fr_auto] items-end gap-3 max-lg:grid-cols-1">
-            <Field label="Adresse (facultatif)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} hint="L’invitation lui sera réservée." />
-            <Field label="Note (facultatif)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} hint="Pour t’en souvenir." />
-            <Button primary type="submit" busy={create.isPending} disabled={!!me.session.fixedUntil || q.left === 0}>
-              Créer
-            </Button>
-          </form>
-          {create.error && (
-            <div className="mt-3">
-              <ErrorLine>{(create.error as Error).message}</ErrorLine>
-            </div>
-          )}
-          {created && (
-            <div className="mt-5 rounded-[10px] border border-line p-4">
-              <p className="mb-3 flex items-center gap-2 text-[14px]">
-                <Dot /> {created.emailSent ? 'Envoyée par e-mail. Le lien, si tu veux le partager toi-même :' : 'Lien à partager (affiché une seule fois) :'}
-              </p>
-              <Copy value={created.url} />
-            </div>
-          )}
+          <CardHead label="Nouvelle invitation" title="Inviter quelqu’un" />
+          {list.data ? <InviteForm data={list.data} disabled={!!me.session.fixedUntil} onCreated={() => qc.invalidateQueries({ queryKey: ['invites'] })} /> : <Spinner />}
         </Card>
         <Card>
           <CardHead label="Historique" title="Mes invitations" />
@@ -706,7 +697,8 @@ export function InvitesPage() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[15px] font-medium">{i.email ?? i.note ?? `Invitation n° ${i.id}`}</p>
                     <p className="text-[12px] text-faint">
-                      Créée le {date(i.createdAt)} · expire {ago(i.expiresAt)}
+                      {i.appNames?.length ? `${i.appNames.join(', ')} · ` : ''}Créée le {date(i.createdAt)} · expire {ago(i.expiresAt)}
+                      {(i.maxUses ?? 1) > 1 ? ` · ${i.uses}/${i.maxUses}` : ''}
                     </p>
                   </div>
                   <Pill tone={st.tone}>{st.label}</Pill>
@@ -726,4 +718,3 @@ export function InvitesPage() {
     </>
   )
 }
-

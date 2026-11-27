@@ -9,6 +9,7 @@ import { AuthCard, Button, Choice, ErrorLine, Field, Spinner } from '@/component
 import { api, ApiError, getFeatures } from '@/lib/api'
 import { authClient, authErrorMessage, safeNext } from '@/lib/auth'
 import { device as deviceName, durationLabel } from '@/lib/format'
+import { keyFrom, REASON_LABEL, type Access } from './Access'
 
 // ---------------------------------------------------------------- inscription
 
@@ -16,7 +17,8 @@ export function RegisterPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const cfg = useQuery({ queryKey: ['features'], queryFn: getFeatures, staleTime: Infinity })
-  const [invite, setInvite] = useState(params.get('invite') ?? '')
+  const [invite, setInvite] = useState(params.get('invite') ?? new URLSearchParams(location.hash.slice(1)).get('invite') ?? '')
+  const open = cfg.data?.signup !== 'invite'
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -35,7 +37,7 @@ export function RegisterPage() {
     setError(null)
     const { data, error } = await authClient.$fetch<{ ok?: boolean; url?: string }>('/connect/register', {
       method: 'POST',
-      body: { invite: invite.trim(), name: name.trim(), email: email.trim().toLowerCase(), password },
+      body: { invite: keyFrom(invite) || undefined, name: name.trim(), email: email.trim().toLowerCase(), password },
       headers: captcha ? { 'x-captcha-response': captcha } : undefined,
     })
     captchaRef.current?.reset()
@@ -49,9 +51,23 @@ export function RegisterPage() {
   return (
     <AuthCard sub={<Link to={`/login${oidc ? location.search : ''}`} className="hover:text-text hover:underline">J’ai déjà un compte</Link>}>
       <h1 className="mt-8 font-display text-[34px] leading-tight">Créer un compte</h1>
-      <p className="mt-2 text-[15px] text-muted">L’inscription se fait sur invitation. Ton compte servira pour toutes les apps inferi.fr.</p>
+      <p className="mt-2 text-[15px] text-muted">
+        {open
+          ? 'Un compte pour toutes les apps inferi.fr. Certaines s’ouvrent à tous, d’autres sur invitation : une clé reçue s’ajoute ici ou plus tard.'
+          : 'L’inscription se fait sur invitation. Ton compte servira pour toutes les apps inferi.fr.'}
+      </p>
       <form onSubmit={submit} className="mt-8 grid gap-4">
-        {!params.get('invite') && <Field label="Clé d’invitation" value={invite} onChange={(e) => setInvite(e.target.value)} required spellCheck={false} autoCapitalize="none" placeholder="cx_…" />}
+        {!params.get('invite') && (
+          <Field
+            label={open ? 'Clé d’invitation (facultatif)' : 'Clé d’invitation'}
+            value={invite}
+            onChange={(e) => setInvite(e.target.value)}
+            required={!open}
+            spellCheck={false}
+            autoCapitalize="none"
+            placeholder="cx_…"
+          />
+        )}
         <Field label="Nom affiché" value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} autoComplete="nickname" />
         <Field label="Adresse e-mail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" autoCapitalize="none" spellCheck={false} />
         <Field label="Mot de passe" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={10} maxLength={128} autoComplete="new-password" hint="10 caractères minimum, absent des fuites connues." />
@@ -532,16 +548,51 @@ export function LinkPage() {
 export function AccessDeniedPage() {
   const [params] = useSearchParams()
   const app = params.get('app') ?? ''
-  const info = useQuery({ queryKey: ['client', app], enabled: !!app, retry: false, queryFn: () => api<{ name: string | null }>(`/clients/${encodeURIComponent(app)}`) })
+  const info = useQuery({ queryKey: ['client', app], enabled: !!app, retry: false, queryFn: () => api<{ name: string | null; uri: string | null }>(`/clients/${encodeURIComponent(app)}`) })
+  const session = authClient.useSession()
+  const mine = useQuery({
+    queryKey: ['my-access'],
+    enabled: !!session.data?.user,
+    queryFn: () => api<{ clientId: string; mode: string; access: Access; requested: boolean }[]>('/me/access'),
+  })
+  const here = mine.data?.find((a) => a.clientId === app)
+  const reason = (here?.access.reason ?? params.get('reason') ?? 'invite') as NonNullable<Access['reason']>
+  const [message, setMessage] = useState('')
+  const request = useMutation({ mutationFn: () => api(`/me/access/${encodeURIComponent(app)}/request`, { json: { message: message.trim() || undefined } }) })
+  const name = info.data?.name ?? 'cette application'
   return (
     <AuthCard>
       <h1 className="mt-8 font-display text-[34px] leading-tight">Accès refusé</h1>
       <p className="mt-3 text-[15px] text-muted">
-        Ton compte n’a pas accès à <strong className="text-text">{info.data?.name ?? 'cette application'}</strong>. Demande à un administrateur si tu penses que c’est une erreur.
+        Ton compte n’a pas accès à <strong className="text-text">{name}</strong>. {REASON_LABEL[reason] ?? ''}
       </p>
-      <Link to="/">
-        <Button className="mt-6 w-full justify-center">Mon compte</Button>
-      </Link>
+      {reason === 'invite' && <p className="mt-3 text-[14px] text-muted">Tu as reçu une invitation ? Ouvre son lien, ou colle la clé dans « Invitations » de ton compte.</p>}
+      {reason === 'request' &&
+        (request.isSuccess || here?.requested ? (
+          <p className="mt-5 flex items-center gap-2 text-[14px]">
+            <Check size={16} className="text-accent" /> Demande envoyée : tu recevras un e-mail quand elle sera acceptée.
+          </p>
+        ) : (
+          <form onSubmit={(e) => (e.preventDefault(), request.mutate())} className="mt-5 grid gap-3">
+            <Field label="Message (facultatif)" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={300} />
+            <ErrorLine>{request.error ? (request.error as Error).message : null}</ErrorLine>
+            <Button primary type="submit" busy={request.isPending} className="w-full justify-center">
+              Demander l’accès
+            </Button>
+          </form>
+        ))}
+      <div className="mt-6 grid gap-2.5">
+        {(reason === 'verify_email' || reason === 'need_2fa') && (
+          <Link to="/securite">
+            <Button primary className="w-full justify-center">
+              Sécurité du compte
+            </Button>
+          </Link>
+        )}
+        <Link to={reason === 'invite' ? '/invitations' : '/apps'}>
+          <Button className="w-full justify-center">{reason === 'invite' ? 'J’ai une invitation' : 'Mes apps'}</Button>
+        </Link>
+      </div>
     </AuthCard>
   )
 }

@@ -13,9 +13,14 @@ if (await runCli()) process.exit(0)
 const { config } = await import('./config')
 const { auth, appOrigins, initAuth } = await import('./auth')
 const { apiRoutes, headersOf } = await import('./api')
+const { serviceRoutes } = await import('./service')
+const { startEvents } = await import('./events')
+const { startAccessSweeps } = await import('./effects')
 const { CLOUDFLARE_RANGES } = await import('./clientIp')
 
 await initAuth()
+startEvents()
+startAccessSweeps()
 
 /** Jetons et liens à usage unique masqués dans les journaux */
 const maskUrl = (url: string) => url.replace(/(\/reset-password\/)[^/?]+|([?&](?:token|code|invite|user_code|state)=)[^&]+/g, (_m, p, q) => `${p ?? q}…`)
@@ -98,6 +103,8 @@ for (const doc of ['openid-configuration', 'oauth-authorization-server']) {
   app.get(`/.well-known/${doc}/api/auth`, (req, reply) => toAuth(req, reply, `/api/auth/.well-known/${doc}`))
 }
 
+// Appels serveur à serveur des apps maison (jeton SERVICE_TOKEN), avant l'API du site (pas de session ni de cookie)
+await app.register(serviceRoutes, { prefix: '/api/service' })
 await app.register(apiRoutes, { prefix: '/api' })
 
 app.setErrorHandler((err, req, reply) => {

@@ -1,6 +1,7 @@
 // Serveur de CONNECT. en un seul fichier (dépendances gardées dans node_modules) + informations de version
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const here = new URL('.', import.meta.url)
@@ -10,13 +11,13 @@ try {
   revision = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim()
 } catch {}
 await build({
-  entryPoints: [new URL('src/index.ts', here).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
+  entryPoints: [fileURLToPath(new URL('src/index.ts', here))],
   bundle: true,
   platform: 'node',
   target: 'node22',
   format: 'esm',
   packages: 'external',
-  outfile: new URL('dist/index.js', here).pathname.replace(/^\/([A-Za-z]:)/, '$1'),
+  outfile: fileURLToPath(new URL('dist/index.js', here)),
   logLevel: 'warning',
 })
 await mkdir(new URL('dist', here), { recursive: true })

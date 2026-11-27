@@ -4,11 +4,12 @@ import { ChevronRight, Plus, Search } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router'
 import { Avatar, type Me } from '@/components/Shell'
-import { Button, Card, CardHead, Choice, Copy, Dot, Empty, ErrorLine, Field, Modal, PageTitle, Pill, Row, Spinner, Stat, Toggle, cx } from '@/components/ui'
+import { Button, Card, CardHead, Choice, Copy, Dot, Empty, ErrorLine, Field, Modal, PageTitle, Pill, Row, Spinner, Stat, Toggle } from '@/components/ui'
 import { api, getFeatures } from '@/lib/api'
 import { authClient, authErrorMessage } from '@/lib/auth'
 import { ago, AUDIT_LABELS, date, dateTime, device } from '@/lib/format'
 import { AuditList, inviteState, type AuditRow } from './Account'
+import { AdminAppAccess, AppActivityList, MODE_LABEL, UserAccessCard, type AppMode, type Policy, type UserAccessRow } from './Access'
 
 const useMeCtx = () => useOutletContext<Me>()
 
@@ -33,6 +34,8 @@ interface Overview {
   signIns24h: number
   failures24h: number
   invitesPending: number
+  requestsPending: number
+  groups: number
   recent: AuditRow[]
   mail: boolean
   features: { discord: boolean; google: boolean; hcaptchaSiteKey: string | null; mail: boolean }
@@ -61,6 +64,8 @@ export function AdminOverviewPage() {
         <Stat label="Appareils d’apps" value={d.devices} />
         <Stat label="Avec 2FA" value={`${d.twoFactor}/${d.users}`} />
         <Stat label="Invitations en attente" value={d.invitesPending} />
+        <Stat label="Demandes d’accès" value={d.requestsPending} tone={d.requestsPending ? 'red' : undefined} />
+        <Stat label="Groupes" value={d.groups} />
       </div>
       <div className="mt-4 grid grid-cols-[1.4fr_1fr] gap-4 max-lg:grid-cols-1">
         <Card>
@@ -196,6 +201,9 @@ interface UserDetail {
   apps: { clientId: string; name: string; createdAt: string }[]
   devices: { key: string; app: string; name: string | null; lastSeen: number; expiresAt: number | null }[]
   activity: AuditRow[]
+  access: UserAccessRow[]
+  groups: { id: number; slug: string; name: string }[]
+  lastSeen: { clientId: string; at: number; app: string }[]
 }
 
 export function AdminUserPage() {
@@ -357,6 +365,13 @@ export function AdminUserPage() {
           )}
         </Card>
       </div>
+      <div className="mt-4 grid grid-cols-2 gap-4 max-lg:grid-cols-1">
+        <UserAccessCard userId={Number(user.id)} rows={detail.data.access} groups={detail.data.groups} lastSeen={detail.data.lastSeen} onDone={refresh} />
+        <Card>
+          <CardHead label="Apps" title="Activité dans les apps" />
+          <AppActivityList path={`/admin/users/${id}/app-activity`} apps={detail.data.access.map((a) => ({ clientId: a.clientId, name: a.name }))} />
+        </Card>
+      </div>
       <Card className="mt-4">
         <CardHead label="Journal" title="Activité du compte" />
         <AuditList rows={activity} />
@@ -427,12 +442,12 @@ interface Client {
   scopes: string[]
   applicationType: string | null
   createdAt: string
-  access: { mode: 'all' | 'admins' | 'list'; users: number[] }
+  policy: Policy
   users: number
+  requests: number
 }
 const DEVICE = 'urn:ietf:params:oauth:grant-type:device_code'
 const kindOf = (c: Client) => (c.grantTypes.includes(DEVICE) ? 'Appareil (code)' : c.public ? 'App native / publique' : 'Site web (secret)')
-const ACCESS_LABEL = { all: 'Tout le monde', admins: 'Admins', list: 'Liste' }
 
 export function AdminClientsPage() {
   const clients = useQuery({ queryKey: ['admin-clients'], queryFn: () => api<Client[]>('/admin/clients') })
@@ -462,7 +477,8 @@ export function AdminClientsPage() {
               </div>
               <div className="flex flex-wrap justify-end gap-1.5 max-md:hidden">
                 <Pill>{kindOf(c)}</Pill>
-                {c.access.mode !== 'all' && <Pill tone="red">{ACCESS_LABEL[c.access.mode]}</Pill>}
+                <Pill tone={c.policy.mode === 'open' ? 'ok' : c.policy.mode === 'closed' ? 'red' : 'neutral'}>{MODE_LABEL[c.policy.mode]}</Pill>
+                {c.requests > 0 && <Pill tone="red">{c.requests} demande{c.requests > 1 ? 's' : ''}</Pill>}
                 {c.disabled && <Pill tone="red">Désactivée</Pill>}
               </div>
               <span className="mono-label w-[90px] text-right text-[10px] text-faint max-md:hidden">
@@ -492,9 +508,10 @@ function CreateClient({ onClose }: { onClose: () => void }) {
   const [redirects, setRedirects] = useState('')
   const [uri, setUri] = useState('')
   const [skip, setSkip] = useState(false)
+  const [mode, setMode] = useState<AppMode>('invite')
   const [secret, setSecret] = useState<{ id: string; secret: string | null } | null>(null)
   const create = useMutation({
-    mutationFn: () => api<{ clientId: string; clientSecret: string | null }>('/admin/clients', { json: { name: name.trim(), kind, redirectUris: lines(redirects), uri: uri.trim(), skipConsent: skip } }),
+    mutationFn: () => api<{ clientId: string; clientSecret: string | null }>('/admin/clients', { json: { name: name.trim(), kind, redirectUris: lines(redirects), uri: uri.trim(), skipConsent: skip, mode } }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['admin-clients'] })
       setSecret({ id: r.clientId, secret: r.clientSecret })
@@ -544,6 +561,10 @@ function CreateClient({ onClose }: { onClose: () => void }) {
           <textarea className="field min-h-[90px] font-mono text-[13px]!" value={redirects} onChange={(e) => setRedirects(e.target.value)} required placeholder="https://distract.inferi.fr/api/auth/oauth2/callback/connect" />
         </label>
         <Field label="Adresse de l’app (facultatif)" type="url" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="https://distract.inferi.fr" />
+        <div>
+          <p className="label-section mb-2">Qui peut l’utiliser</p>
+          <Choice label="Règle d’accès" value={mode} onChange={setMode} options={(Object.keys(MODE_LABEL) as AppMode[]).map((m) => ({ value: m, label: MODE_LABEL[m] }))} />
+        </div>
         <label className="flex items-center justify-between gap-3 text-[15px]">
           <span>
             App de confiance <span className="block text-[13px] text-muted">Pas d’écran de consentement (apps maison seulement).</span>
@@ -564,7 +585,6 @@ export function AdminClientPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const c = useQuery({ queryKey: ['admin-client', id], queryFn: () => api<Client>(`/admin/clients/${encodeURIComponent(id)}`) })
-  const users = useQuery({ queryKey: ['admin-users', ''], queryFn: () => api<UserRow[]>('/admin/users?q=') })
   const cfg = useQuery({ queryKey: ['features'], queryFn: getFeatures, staleTime: Infinity })
   const [secret, setSecret] = useState<string | null>(null)
   const refresh = () => {
@@ -621,7 +641,6 @@ export function AdminClientPage() {
             </div>
           )}
         </Card>
-        <ClientAccess client={cl} users={users.data ?? []} onDone={refresh} />
         <ClientEdit client={cl} onSave={(b) => patch.mutate(b)} busy={patch.isPending} />
         <Card>
           <CardHead label="État" title="Réglages" />
@@ -649,6 +668,10 @@ export function AdminClientPage() {
             </Button>
           </div>
         </Card>
+      </div>
+      <h2 className="mt-10 mb-4 font-display text-[28px]">Accès</h2>
+      <div className="grid grid-cols-2 gap-4 max-lg:grid-cols-1">
+        <AdminAppAccess clientId={cl.clientId} />
       </div>
     </>
   )
@@ -689,46 +712,6 @@ function ClientEdit({ client, onSave, busy }: { client: Client; onSave: (b: Reco
   )
 }
 
-function ClientAccess({ client, users, onDone }: { client: Client; users: UserRow[]; onDone: () => void }) {
-  const [mode, setMode] = useState(client.access.mode)
-  const [picked, setPicked] = useState<number[]>(client.access.users)
-  const save = useMutation({ mutationFn: () => api(`/admin/clients/${encodeURIComponent(client.clientId)}/access`, { method: 'PUT', json: { mode, users: picked } }), onSuccess: onDone })
-  const changed = mode !== client.access.mode || picked.join() !== client.access.users.join()
-  return (
-    <Card>
-      <CardHead label="Droits" title="Qui peut utiliser l’app">
-        Un compte sans accès voit « Accès refusé » et ses appareils sont déconnectés. Les admins ont toujours accès.
-      </CardHead>
-      <Choice label="Accès" value={mode} onChange={setMode} options={[{ value: 'all', label: 'Tout le monde' }, { value: 'list', label: 'Comptes choisis' }, { value: 'admins', label: 'Admins seulement' }]} />
-      {mode === 'list' && (
-        <div className="mt-4 max-h-[260px] overflow-y-auto rounded-[10px] border border-line p-2">
-          {users
-            .filter((u) => u.role !== 'admin')
-            .map((u) => {
-              const on = picked.includes(Number(u.id))
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  onClick={() => setPicked(on ? picked.filter((x) => x !== Number(u.id)) : [...picked, Number(u.id)].sort((a, b) => a - b))}
-                  className={cx('flex w-full items-center gap-3 rounded-[8px] px-3 py-2 text-left text-[14px] hover:bg-glass-strong', on && 'bg-glass-strong')}
-                >
-                  <span className={cx('grid h-5 w-5 place-items-center rounded-[5px] border', on ? 'border-white bg-white text-black' : 'border-line-strong')}>{on && '✓'}</span>
-                  <span className="flex-1 truncate">{u.name}</span>
-                  <span className="truncate text-muted">{u.email}</span>
-                </button>
-              )
-            })}
-        </div>
-      )}
-      <Button primary small className="mt-5" disabled={!changed} busy={save.isPending} onClick={() => save.mutate()}>
-        Enregistrer
-      </Button>
-      {save.error && <ErrorLine>{(save.error as Error).message}</ErrorLine>}
-    </Card>
-  )
-}
-
 // ---------------------------------------------------------------- invitations et journal
 
 interface AdminInvite {
@@ -743,6 +726,10 @@ interface AdminInvite {
   createdBy: number
   by: { name: string; email: string } | null
   usedByUser: { name: string; email: string } | null
+  appNames: string[]
+  group: string | null
+  maxUses: number
+  uses: number
 }
 
 export function AdminInvitesPage() {
@@ -752,7 +739,7 @@ export function AdminInvitesPage() {
   return (
     <>
       <PageTitle label="Administration" title="Invitations">
-        Toutes les invitations émises. Pour en créer une, passe par « Invitations » de ton compte (sans limite pour les admins).
+        Toutes les invitations émises, avec les apps qu’elles ouvrent. Pour en créer une, passe par « Invitations » de ton compte (sans limite pour les admins).
       </PageTitle>
       <Card>
         {!list.data ? (
@@ -765,7 +752,10 @@ export function AdminInvitesPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-medium">{i.email ?? i.note ?? `Invitation n° ${i.id}`}</p>
                   <p className="text-[12px] text-faint">
+                    {i.appNames.length ? `${i.appNames.join(', ')} · ` : 'Compte seul · '}
                     Par {i.by?.name ?? `#${i.createdBy}`} le {date(i.createdAt)}
+                    {i.group ? ` · groupe ${i.group}` : ''}
+                    {i.maxUses > 1 ? ` · ${i.uses}/${i.maxUses} utilisations` : ''}
                     {i.usedByUser ? ` · utilisée par ${i.usedByUser.email}` : ''}
                   </p>
                 </div>

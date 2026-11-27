@@ -4,14 +4,43 @@
 import { fromNodeHeaders } from 'better-auth/node'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { clientAccess, setClientAccess, type AccessMode } from './access'
+import {
+  accessOf,
+  activityOf,
+  addMember,
+  createGroup,
+  decideRequest,
+  deleteClientAccess,
+  deleteGroup,
+  grant,
+  grantsOfClient,
+  grantsOfUser,
+  groupById,
+  groupGrantsOfClient,
+  groupGrantsOfGroup,
+  groupMembers,
+  groupsOfUserFull,
+  lastSeenOf,
+  listGroups,
+  pendingRequestOf,
+  pendingRequests,
+  policyOf,
+  removeMember,
+  requestAccess,
+  requestById,
+  requestsOfClient,
+  revokeGrant,
+  setGroupGrant,
+  setPolicy,
+} from './access'
+import { accessChanged, policyChanged } from './effects'
 import { audit, auditAll, auditOf, CLIENT_IP_HEADER } from './audit'
-import { auth, authFeatures, identityConfirmed, isBanned } from './auth'
+import { auth, authFeatures, identityConfirmed, isBanned, syncClientMetadata } from './auth'
 import { clientIp } from './clientIp'
 import { config } from './config'
 import { db } from './db'
 import { DEVICE_DURATIONS, dropAllTokens, listDevices, pendingDevice, revokeDevice, setDeviceDuration } from './devices'
-import { createInvite, listInvites, quotaOf, revokeInvite } from './invites'
+import { createInvite, findInvite, inviteRight, listInvites, quotaOf, redeemInvite, resetQuota, revokeInvite } from './invites'
 import { mailEnabled, otpByMail, sendMailSoon, setOtpByMail } from './mail'
 import { answerQr, createQr, findQr, QR_DURATIONS } from './qr'
 
@@ -81,7 +110,7 @@ export async function apiRoutes(app: FastifyInstance) {
 
   // ---------------------------------------------------------------- public
 
-  app.get('/features', async () => ({ ...authFeatures(), version: build.version, issuer: `${config.publicUrl}/api/auth`, qrDurations: QR_DURATIONS, deviceDurations: DEVICE_DURATIONS }))
+  app.get('/features', async () => ({ ...authFeatures(), version: build.version, issuer: `${config.publicUrl}/api/auth`, qrDurations: QR_DURATIONS, deviceDurations: DEVICE_DURATIONS, qrClients: config.qrClients, signup: config.signup }))
   app.get('/health', async () => ({ ok: true, version: build.version, revision: build.revision }))
 
   /** Nom et icône d'une app (page « Accès refusé », écran d'appairage) */
@@ -89,6 +118,22 @@ export async function apiRoutes(app: FastifyInstance) {
     const c = clientInfo((req.params as { id: string }).id)
     if (!c) return reply.code(404).send({ error: 'not_found' })
     return { clientId: c.clientId, name: c.name, icon: safeIcon(c.icon), uri: c.uri }
+  })
+
+  /** Aperçu d'une invitation (page /invite/<clé>) : apps ouvertes, qui invite ; rien si la clé n'est pas utilisable */
+  app.post('/invites/preview', async (req, reply) => {
+    const body = parse(z.object({ key: z.string().min(10).max(100) }), req.body, reply)
+    if (!body) return
+    const inv = findInvite(body.key)
+    if (!inv) return reply.code(404).send({ error: 'invalid', message: 'Invitation invalide, expirée ou déjà utilisée.' })
+    const by = db.prepare('SELECT name FROM "user" WHERE id = ?').get(inv.createdBy) as { name: string } | undefined
+    return {
+      by: by?.name ?? null,
+      apps: inv.apps.map((c) => ({ clientId: c, name: clientName(c), icon: safeIcon(clientInfo(c)?.icon ?? null), uri: clientInfo(c)?.uri ?? null })),
+      expiresAt: inv.expiresAt,
+      reserved: !!inv.email,
+      signup: config.signup,
+    }
   })
 
   // Connexion par QR code : demande ouverte par la page de connexion (sans compte)
@@ -182,20 +227,97 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/me/activity', { preHandler: requireUser }, async (req) => auditOf(uid(req), 80))
 
   // Invitations
-  app.get('/me/invites', { preHandler: requireUser }, async (req) => ({ quota: quotaOf(uid(req), isAdmin(req)), invites: listInvites(uid(req)) }))
+  /** Apps auxquelles ce compte peut inviter (avec le quota de chacune) et ses invitations */
+  const inviteApps = (userId: number) =>
+    (db.prepare('SELECT clientId, name FROM oauthClient WHERE disabled IS NULL OR disabled = 0 ORDER BY name').all() as { clientId: string; name: string | null }[])
+      .map((c) => ({ ...inviteRight(userId, c.clientId), name: c.name ?? c.clientId }))
+      .filter((r) => r.allowed)
+  app.get('/me/invites', { preHandler: requireUser }, async (req) => ({
+    quota: quotaOf(uid(req), isAdmin(req)),
+    signup: config.signup,
+    apps: inviteApps(uid(req)),
+    groups: isAdmin(req) ? listGroups().map((g) => ({ id: g.id, name: g.name })) : [],
+    invites: listInvites(uid(req)).map((i) => ({ ...i, appNames: i.apps.map(clientName) })),
+  }))
   app.post('/me/invites', { preHandler: requireFull }, async (req, reply) => {
-    const body = parse(z.object({ email: z.email().max(200).optional().or(z.literal('')), note: z.string().max(120).optional() }), req.body, reply)
+    const body = parse(
+      z.object({
+        email: z.email().max(200).optional().or(z.literal('')),
+        note: z.string().max(120).optional(),
+        apps: z.array(z.string().max(100)).max(20).default([]),
+        groupId: z.number().int().positive().nullable().optional(),
+        appRole: z.enum(['user', 'admin']).optional(),
+        maxUses: z.number().int().min(1).max(100).optional(),
+        accessDays: z.number().int().min(0).max(3650).nullable().optional(),
+      }),
+      req.body,
+      reply,
+    )
     if (!body) return
-    if (!isAdmin(req) && config.invitesPerWeek <= 0) return reply.code(403).send({ error: 'forbidden', message: 'Seuls les administrateurs invitent.' })
-    const inv = createInvite(uid(req), isAdmin(req), body.email || null, body.note ?? null)
-    if (!inv) return reply.code(429).send({ error: 'quota', message: 'Plus d’invitation disponible cette semaine.' })
-    audit('invite_created', { userId: uid(req), ...where(req), detail: { invite: inv.id, email: body.email || null } })
+    if (body.groupId && !isAdmin(req)) return reply.code(403).send({ error: 'forbidden', message: 'Les groupes sont réservés aux admins de CONNECT.' })
+    const inv = createInvite(uid(req), { apps: body.apps, email: body.email || null, note: body.note ?? null, groupId: body.groupId ?? null, appRole: body.appRole, maxUses: body.maxUses, accessDays: body.accessDays ?? null })
+    if ('error' in inv) return inv.error === 'quota' ? reply.code(429).send({ error: 'quota', message: 'Plus d’invitation disponible cette semaine.' }) : reply.code(403).send({ error: 'forbidden', message: inv.error })
+    audit('invite_created', { userId: uid(req), ...where(req), detail: { invite: inv.id, email: body.email || null, apps: body.apps } })
     let emailSent = false
     if (body.email && mailEnabled()) {
-      sendMailSoon(body.email, `${req.session!.user.name} t’invite sur CONNECT.`, `${req.session!.user.name} t’invite à créer ton compte CONNECT. (valable 7 jours) :\n${inv.url}`)
+      const names = body.apps.map(clientName)
+      const what = names.length ? names.join(', ') : 'CONNECT.'
+      sendMailSoon(body.email, `${req.session!.user.name} t’invite sur ${what}`, `${req.session!.user.name} t’invite à rejoindre ${what} (lien valable 7 jours) :\n${inv.url}`)
       emailSent = true
     }
     return { ...inv, emailSent }
+  })
+  /** Une invitation saisie par un compte déjà inscrit : il reçoit l'accès aux apps de l'invitation */
+  app.post('/me/invites/redeem', { preHandler: requireFull }, async (req, reply) => {
+    const body = parse(z.object({ key: z.string().min(10).max(100) }), req.body, reply)
+    if (!body) return
+    const inv = findInvite(body.key)
+    if (!inv) return reply.code(400).send({ error: 'invalid', message: 'Invitation invalide, expirée ou déjà utilisée.' })
+    if (inv.email && inv.email !== req.session!.user.email.toLowerCase()) return reply.code(403).send({ error: 'reserved', message: 'Cette invitation est réservée à une autre adresse.' })
+    const apps = redeemInvite(inv.id, uid(req))
+    if (apps === null) return reply.code(409).send({ error: 'used', message: 'Tu as déjà utilisé cette invitation, ou elle vient d’être épuisée.' })
+    accessChanged(uid(req))
+    audit('invite_redeemed', { userId: uid(req), ...where(req), detail: { invite: inv.id, apps } })
+    return { ok: true, apps: apps.map((c) => ({ clientId: c, name: clientName(c), uri: clientInfo(c)?.uri ?? null })) }
+  })
+
+  // ---------------------------------------------------------------- accès aux apps (compte)
+
+  /** Mes apps : celles où j'ai accès (rôle, fin, dernière activité) et celles que je peux rejoindre ou demander */
+  app.get('/me/access', { preHandler: requireUser }, async (req) => {
+    const id = uid(req)
+    const seen = new Map(lastSeenOf(id).map((r) => [r.clientId, r.at]))
+    return (db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE disabled IS NULL OR disabled = 0 ORDER BY name').all() as ClientInfo[])
+      .map((c) => {
+        const a = accessOf(id, c.clientId)
+        const mode = policyOf(c.clientId).mode
+        return {
+          clientId: c.clientId,
+          name: c.name ?? c.clientId,
+          icon: safeIcon(c.icon),
+          uri: c.uri,
+          mode,
+          access: a,
+          lastSeen: seen.get(c.clientId) ?? null,
+          requested: !!pendingRequestOf(c.clientId, id),
+        }
+      })
+      .filter((c) => c.access.allowed || c.mode === 'open' || c.mode === 'request' || c.access.reason === 'verify_email' || c.access.reason === 'need_2fa')
+  })
+  app.post('/me/access/:clientId/request', { preHandler: requireFull }, async (req, reply) => {
+    const clientId = (req.params as { clientId: string }).clientId
+    const body = parse(z.object({ message: z.string().max(300).optional() }), req.body, reply)
+    if (!body) return
+    if (!clientInfo(clientId) || policyOf(clientId).mode !== 'request') return reply.code(400).send({ error: 'not_requestable', message: 'Cette app ne prend pas de demandes.' })
+    if (accessOf(uid(req), clientId).allowed) return { ok: true, already: true }
+    const id = requestAccess(clientId, uid(req), body.message ?? null)
+    audit('access_requested', { userId: uid(req), ...where(req), detail: { clientId, request: id } })
+    return { ok: true }
+  })
+  /** Activité envoyée par les apps (ce que je fais dans chacune) */
+  app.get('/me/app-activity', { preHandler: requireUser }, async (req) => {
+    const q = req.query as { client?: string; before?: string }
+    return activityOf({ userId: uid(req), clientId: q.client || undefined, before: q.before ? Number(q.before) : undefined, limit: 100 }).map((r) => ({ ...r, app: clientName(r.clientId) }))
   })
   app.delete('/me/invites/:id', { preHandler: requireFull }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id)
@@ -260,7 +382,9 @@ export async function apiRoutes(app: FastifyInstance) {
       devices: one('SELECT COUNT(DISTINCT clientId || authorizationCodeId || userId) AS n FROM oauthRefreshToken WHERE revoked IS NULL AND expiresAt > ?', now),
       signIns24h: one(`SELECT COUNT(*) AS n FROM audit WHERE kind = 'sign_in' AND at > ?`, day),
       failures24h: one(`SELECT COUNT(*) AS n FROM audit WHERE kind = 'sign_in_failed' AND at > ?`, day),
-      invitesPending: one('SELECT COUNT(*) AS n FROM invitations WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', Date.now()),
+      invitesPending: one('SELECT COUNT(*) AS n FROM invitations WHERE uses < max_uses AND revoked_at IS NULL AND expires_at > ?', Date.now()),
+      requestsPending: one('SELECT COUNT(*) AS n FROM access_requests WHERE decided_at IS NULL'),
+      groups: one('SELECT COUNT(*) AS n FROM groups'),
       recent: auditAll({ limit: 12 }),
       mail: mailEnabled(),
       features: authFeatures(),
@@ -302,7 +426,20 @@ export async function apiRoutes(app: FastifyInstance) {
       devices,
       activity: auditAll({ userId: id, limit: 60 }),
       invites: listInvites(id),
+      access: (db.prepare('SELECT clientId, name FROM oauthClient ORDER BY name').all() as { clientId: string; name: string | null }[]).map((c) => ({
+        clientId: c.clientId,
+        name: c.name ?? c.clientId,
+        access: accessOf(id, c.clientId),
+        grant: grantsOfUser(id).find((g) => g.clientId === c.clientId) ?? null,
+      })),
+      groups: groupsOfUserFull(id),
+      lastSeen: lastSeenOf(id).map((r) => ({ ...r, app: clientName(r.clientId) })),
     }
+  })
+  app.get('/admin/users/:id/app-activity', { preHandler: requireAdmin }, async (req) => {
+    const id = Number((req.params as { id: string }).id)
+    const q = req.query as { client?: string; before?: string }
+    return activityOf({ userId: id, clientId: q.client || undefined, before: q.before ? Number(q.before) : undefined, limit: 100 }).map((r) => ({ ...r, app: clientName(r.clientId) }))
   })
   app.delete('/admin/users/:id/devices/:key', { preHandler: requireAdmin }, async (req, reply) => {
     const { id, key } = req.params as { id: string; key: string }
@@ -356,8 +493,9 @@ export async function apiRoutes(app: FastifyInstance) {
     requirePKCE: c.requirePKCE == null ? true : !!c.requirePKCE,
     applicationType: c.applicationType,
     createdAt: c.createdAt,
-    access: clientAccess(String(c.clientId)),
-    users: (db.prepare('SELECT COUNT(DISTINCT userId) AS n FROM oauthConsent WHERE clientId = ?').get(c.clientId) as { n: number }).n,
+    policy: policyOf(String(c.clientId)),
+    users: (db.prepare('SELECT COUNT(*) AS n FROM app_grants WHERE client_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)').get(c.clientId, Date.now()) as { n: number }).n,
+    requests: requestsOfClient(String(c.clientId)).length,
   })
 
   app.get('/admin/clients', { preHandler: requireAdmin }, async () => (db.prepare(`SELECT ${CLIENT_COLS} FROM oauthClient ORDER BY createdAt`).all() as Record<string, unknown>[]).map(viewClient))
@@ -379,6 +517,7 @@ export async function apiRoutes(app: FastifyInstance) {
     skipConsent: z.boolean().optional(),
     enableEndSession: z.boolean().optional(),
     disabled: z.boolean().optional(),
+    mode: z.enum(['open', 'invite', 'request', 'admins', 'closed']).optional(),
   })
   const grantsFor = (kind: 'web' | 'public' | 'device') =>
     kind === 'device' ? ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:device_code'] : ['authorization_code', 'refresh_token']
@@ -410,6 +549,8 @@ export async function apiRoutes(app: FastifyInstance) {
           require_pkce: true,
         },
       })) as { client_id: string; client_secret?: string }
+      syncClientMetadata()
+      setPolicy(out.client_id, { mode: b.mode ?? 'invite' })
       audit('admin_client_created', { userId: uid(req), ...where(req), detail: { clientId: out.client_id, name: b.name } })
       return { clientId: out.client_id, clientSecret: out.client_secret ?? null }
     } catch (e) {
@@ -474,28 +615,169 @@ export async function apiRoutes(app: FastifyInstance) {
     db.transaction(() => {
       for (const t of ['oauthAccessToken', 'oauthRefreshToken', 'oauthConsent']) db.prepare(`DELETE FROM ${t} WHERE clientId = ?`).run(id)
       db.prepare('DELETE FROM app_devices WHERE client_id = ?').run(id)
-      db.prepare('DELETE FROM client_access WHERE client_id = ?').run(id)
-      db.prepare('DELETE FROM client_access_users WHERE client_id = ?').run(id)
     })()
+    deleteClientAccess(id)
     audit('admin_client_deleted', { userId: uid(req), ...where(req), detail: { clientId: id } })
     return { ok: true }
   })
 
-  app.put('/admin/clients/:id/access', { preHandler: requireAdmin }, async (req, reply) => {
+  // ---------------------------------------------------------------- accès à une app (règle, comptes, groupes, demandes)
+
+  const policyBody = z.object({
+    mode: z.enum(['open', 'invite', 'request', 'admins', 'closed']).optional(),
+    requireVerified: z.boolean().optional(),
+    require2fa: z.boolean().optional(),
+    inviteWho: z.enum(['members', 'admins']).optional(),
+    invitesPerWeek: z.number().int().min(0).max(100).optional(),
+    accessDays: z.number().int().min(0).max(3650).optional(),
+    activityDays: z.number().int().min(1).max(730).optional(),
+  })
+  app.put('/admin/clients/:id/policy', { preHandler: requireAdmin }, async (req, reply) => {
     const id = (req.params as { id: string }).id
-    const b = parse(z.object({ mode: z.enum(['all', 'admins', 'list']), users: z.array(z.number().int()).max(1000) }), req.body, reply)
+    const b = parse(policyBody, req.body, reply)
     if (!b) return
     if (!clientInfo(id)) return reply.code(404).send({ error: 'not_found' })
-    const before = clientAccess(id)
-    setClientAccess(id, { mode: b.mode as AccessMode, users: b.users })
-    // Comptes qui perdent l'accès : leurs jetons pour cette app sont retirés tout de suite
-    const holders = (db.prepare('SELECT DISTINCT userId FROM oauthRefreshToken WHERE clientId = ?').all(id) as { userId: number }[]).map((r) => r.userId)
-    for (const h of holders) {
-      const u = db.prepare('SELECT id, role FROM "user" WHERE id = ?').get(h) as { id: number; role: string | null } | undefined
-      const { canUseClient } = await import('./access')
-      if (!u || !canUseClient(u, id)) dropAllTokens(h, id)
+    const before = policyOf(id)
+    const after = setPolicy(id, b)
+    // Comptes qui perdent l'accès : jetons retirés, apps maison prévenues
+    policyChanged(id)
+    audit('admin_policy_changed', { userId: uid(req), ...where(req), detail: { clientId: id, from: before.mode, to: after.mode } })
+    return after
+  })
+
+  app.get('/admin/clients/:id/access', { preHandler: requireAdmin }, async (req, reply) => {
+    const id = (req.params as { id: string }).id
+    if (!clientInfo(id)) return reply.code(404).send({ error: 'not_found' })
+    const users = new Map((db.prepare('SELECT id, name, email, role FROM "user"').all() as { id: number; name: string; email: string; role: string | null }[]).map((u) => [u.id, u]))
+    return {
+      policy: policyOf(id),
+      grants: grantsOfClient(id).map((g) => ({ ...g, user: users.get(g.userId) ?? null, by: g.grantedBy ? (users.get(g.grantedBy)?.email ?? null) : null })),
+      groups: groupGrantsOfClient(id),
+      requests: requestsOfClient(id).map((r) => ({ ...r, user: users.get(r.userId) ?? null })),
     }
-    audit('admin_client_access', { userId: uid(req), ...where(req), detail: { clientId: id, from: before.mode, to: b.mode, users: b.users.length } })
+  })
+
+  const grantBody = z.object({ role: z.enum(['user', 'admin']).default('user'), expiresAt: z.number().int().positive().nullable().optional(), note: z.string().max(200).optional() })
+  app.put('/admin/clients/:id/grants/:userId', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id, userId } = req.params as { id: string; userId: string }
+    const b = parse(grantBody, req.body, reply)
+    if (!b) return
+    const target = Number(userId)
+    if (!clientInfo(id) || !db.prepare('SELECT 1 FROM "user" WHERE id = ?').get(target)) return reply.code(404).send({ error: 'not_found' })
+    grant(id, target, { role: b.role, source: 'admin', by: uid(req), expiresAt: b.expiresAt ?? null, note: b.note ?? null, exact: true })
+    accessChanged(target, id)
+    audit('admin_access_granted', { userId: target, actorId: uid(req), ...where(req), detail: { clientId: id, role: b.role, expiresAt: b.expiresAt ?? null } })
+    return { ok: true, access: accessOf(target, id) }
+  })
+  app.delete('/admin/clients/:id/grants/:userId', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id, userId } = req.params as { id: string; userId: string }
+    const target = Number(userId)
+    if (!revokeGrant(id, target)) return reply.code(404).send({ error: 'not_found' })
+    accessChanged(target, id)
+    audit('admin_access_revoked', { userId: target, actorId: uid(req), ...where(req), detail: { clientId: id } })
+    return { ok: true, access: accessOf(target, id) }
+  })
+  app.put('/admin/clients/:id/groups/:groupId', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id, groupId } = req.params as { id: string; groupId: string }
+    const b = parse(z.object({ role: z.enum(['user', 'admin']).nullable() }), req.body, reply)
+    if (!b) return
+    const gid = Number(groupId)
+    if (!clientInfo(id) || !groupById(gid)) return reply.code(404).send({ error: 'not_found' })
+    setGroupGrant(id, gid, b.role)
+    for (const m of groupMembers(gid)) accessChanged(m, id)
+    audit('admin_group_changed', { userId: uid(req), ...where(req), detail: { clientId: id, group: gid, role: b.role } })
+    return { ok: true }
+  })
+
+  app.get('/admin/requests', { preHandler: requireAdmin }, async () =>
+    pendingRequests().map((r) => ({ ...r, app: clientName(r.clientId), user: db.prepare('SELECT id, name, email FROM "user" WHERE id = ?').get(r.userId) ?? null })),
+  )
+  app.post('/admin/requests/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const rid = Number((req.params as { id: string }).id)
+    const b = parse(z.object({ approve: z.boolean(), role: z.enum(['user', 'admin']).optional() }), req.body, reply)
+    if (!b) return
+    const r = requestById(rid)
+    if (!r || !decideRequest(rid, b.approve, uid(req))) return reply.code(404).send({ error: 'not_found' })
+    if (b.approve) {
+      const days = policyOf(r.clientId).accessDays
+      grant(r.clientId, r.userId, { role: b.role ?? 'user', source: 'request', by: uid(req), expiresAt: days ? Date.now() + days * 86_400_000 : null })
+      accessChanged(r.userId, r.clientId)
+      const u = db.prepare('SELECT email FROM "user" WHERE id = ?').get(r.userId) as { email: string } | undefined
+      if (u && mailEnabled()) sendMailSoon(u.email, `Accès à ${clientName(r.clientId)} accepté`, `Ta demande d’accès à ${clientName(r.clientId)} a été acceptée.${clientInfo(r.clientId)?.uri ? `\n${clientInfo(r.clientId)!.uri}` : ''}`)
+    }
+    audit('access_request_decided', { userId: r.userId, actorId: uid(req), ...where(req), detail: { clientId: r.clientId, approve: b.approve } })
+    return { ok: true }
+  })
+
+  // ---------------------------------------------------------------- groupes
+
+  app.get('/admin/groups', { preHandler: requireAdmin }, async () => listGroups())
+  app.post('/admin/groups', { preHandler: requireAdmin }, async (req, reply) => {
+    const b = parse(z.object({ name: z.string().trim().min(1).max(60), description: z.string().max(200).optional(), slug: z.string().max(40).optional() }), req.body, reply)
+    if (!b) return
+    try {
+      const g = createGroup(b.name, b.description ?? null, b.slug)
+      audit('admin_group_changed', { userId: uid(req), ...where(req), detail: { group: g.id, created: g.slug } })
+      return g
+    } catch (e) {
+      return reply.code(400).send({ error: 'invalid', message: (e as Error).message })
+    }
+  })
+  app.get('/admin/groups/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const gid = Number((req.params as { id: string }).id)
+    const g = groupById(gid)
+    if (!g) return reply.code(404).send({ error: 'not_found' })
+    const members = groupMembers(gid).map((m) => db.prepare('SELECT id, name, email FROM "user" WHERE id = ?').get(m)).filter(Boolean)
+    return { ...g, members, apps: groupGrantsOfGroup(gid).map((a) => ({ ...a, name: clientName(a.clientId) })) }
+  })
+  app.patch('/admin/groups/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const gid = Number((req.params as { id: string }).id)
+    const b = parse(z.object({ name: z.string().trim().min(1).max(60), description: z.string().max(200).optional() }), req.body, reply)
+    if (!b) return
+    if (!groupById(gid)) return reply.code(404).send({ error: 'not_found' })
+    const { updateGroup } = await import('./access')
+    updateGroup(gid, b.name, b.description ?? null)
+    return groupById(gid)
+  })
+  app.delete('/admin/groups/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const gid = Number((req.params as { id: string }).id)
+    if (!groupById(gid)) return reply.code(404).send({ error: 'not_found' })
+    const members = deleteGroup(gid)
+    for (const m of members) accessChanged(m)
+    audit('admin_group_changed', { userId: uid(req), ...where(req), detail: { group: gid, deleted: true } })
+    return { ok: true }
+  })
+  app.put('/admin/groups/:id/members/:userId', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id, userId } = req.params as { id: string; userId: string }
+    const gid = Number(id)
+    const target = Number(userId)
+    if (!groupById(gid) || !db.prepare('SELECT 1 FROM "user" WHERE id = ?').get(target)) return reply.code(404).send({ error: 'not_found' })
+    addMember(gid, target)
+    accessChanged(target)
+    audit('admin_group_changed', { userId: target, actorId: uid(req), ...where(req), detail: { group: gid, added: target } })
+    return { ok: true }
+  })
+  app.delete('/admin/groups/:id/members/:userId', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id, userId } = req.params as { id: string; userId: string }
+    const target = Number(userId)
+    if (!removeMember(Number(id), target)) return reply.code(404).send({ error: 'not_found' })
+    accessChanged(target)
+    audit('admin_group_changed', { userId: target, actorId: uid(req), ...where(req), detail: { group: Number(id), removed: target } })
+    return { ok: true }
+  })
+
+  // ---------------------------------------------------------------- activité de toutes les apps
+
+  app.get('/admin/app-activity', { preHandler: requireAdmin }, async (req) => {
+    const q = req.query as { client?: string; user?: string; before?: string }
+    return activityOf({ clientId: q.client || undefined, userId: q.user ? Number(q.user) : undefined, before: q.before ? Number(q.before) : undefined, limit: 150 }).map((r) => ({
+      ...r,
+      app: clientName(r.clientId),
+      user: (db.prepare('SELECT email FROM "user" WHERE id = ?').get(r.userId) as { email: string } | undefined)?.email ?? `#${r.userId}`,
+    }))
+  })
+  app.post('/admin/invites/quota/:userId/reset', { preHandler: requireAdmin }, async (req) => {
+    resetQuota(Number((req.params as { userId: string }).userId))
     return { ok: true }
   })
 
@@ -503,6 +785,8 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/admin/invites', { preHandler: requireAdmin }, async () =>
     listInvites().map((i) => ({
       ...i,
+      appNames: i.apps.map(clientName),
+      group: i.groupId ? (groupById(i.groupId)?.name ?? null) : null,
       by: (db.prepare('SELECT name, email FROM "user" WHERE id = ?').get(i.createdBy) as { name: string; email: string } | undefined) ?? null,
       usedByUser: i.usedBy ? ((db.prepare('SELECT name, email FROM "user" WHERE id = ?').get(i.usedBy) as { name: string; email: string } | undefined) ?? null) : null,
     })),

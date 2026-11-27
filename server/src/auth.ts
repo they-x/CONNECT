@@ -15,13 +15,14 @@ import { generateRandomString, hashPassword, verifyPassword } from 'better-auth/
 import { getMigrations } from 'better-auth/db/migration'
 import { admin, captcha, haveIBeenPwned, jwt, twoFactor } from 'better-auth/plugins'
 import { z } from 'zod'
-import { canUseClient, deleteClientAccess } from './access'
+import { accessOf, canUseClient, deleteClientAccess, grant, groupsOf } from './access'
 import { audit, CLIENT_IP_HEADER, origin, type AuditKind } from './audit'
 import { config } from './config'
 import { db } from './db'
 import { cleanDeviceName, dropAllTokens, expiredFamily, noteDevice, pendingDevice, takeDeviceDuration } from './devices'
+import { emit, emitRevoke, emitUser } from './events'
 import { otpByMail, sendMail, sendMailSoon } from './mail'
-import { consumeInvite, findInvite } from './invites'
+import { findInvite, redeemInvite } from './invites'
 import { claimQr } from './qr'
 
 function authSecret() {
@@ -183,6 +184,17 @@ const qrRestricted = (p: string) =>
   p.startsWith('/admin/') ||
   /^\/oauth2\/(create-client|update-client|delete-client|client\/rotate-secret|get-clients)$/.test(p)
 
+/**
+ * Apps maison (QR_CLIENTS, ex. DISTRACT) qu'un accès prêté par QR code peut ouvrir : sans jeton de rafraîchissement
+ * (portées explicites, jamais offline_access). L'app lit la fin de l'accès prêté par l'API de service (session `sid`).
+ */
+function qrClientAllowed(query: URLSearchParams | Record<string, unknown> | undefined) {
+  const get = (k: string) => (query instanceof URLSearchParams ? query.get(k) : query?.[k] != null ? String(query[k]) : null)
+  const clientId = get('client_id') ?? ''
+  const scope = get('scope')
+  return config.qrClients.includes(clientId) && !!scope && !scope.split(' ').includes('offline_access')
+}
+
 const qrLogin = (): BetterAuthPlugin => ({
   id: 'connect-qr-login',
   endpoints: {
@@ -207,8 +219,19 @@ const qrLogin = (): BetterAuthPlugin => ({
         matcher: (ctx) => !!ctx.path && qrRestricted(ctx.path),
         handler: createAuthMiddleware(async (ctx) => {
           const s = await getSessionFromCtx(ctx).catch(() => null)
-          if ((s?.session as { fixedUntil?: number | null } | undefined)?.fixedUntil)
-            throw new APIError('FORBIDDEN', { code: 'QR_SESSION_RESTRICTED', message: 'Impossible depuis une connexion par QR code : connecte-toi normalement.' })
+          if (!(s?.session as { fixedUntil?: number | null } | undefined)?.fixedUntil) return
+          if (ctx.path === '/oauth2/authorize' && qrClientAllowed(ctx.query as Record<string, unknown> | undefined)) return
+          throw new APIError('FORBIDDEN', { code: 'QR_SESSION_RESTRICTED', message: 'Impossible depuis une connexion par QR code : connecte-toi normalement.' })
+        }),
+      },
+      {
+        // Relevé d'un QR depuis l'écran de connexion d'une autorisation : la reprise de l'autorisation (faite par le
+        // fournisseur OIDC, sans repasser par les contrôles ci-dessus) n'est admise que vers une app de QR_CLIENTS
+        matcher: (ctx) => ctx.path === '/connect/qr-claim' && !!(ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query,
+        handler: createAuthMiddleware(async (ctx) => {
+          const query = new URLSearchParams(String((ctx.body as { oauth_query: unknown }).oauth_query))
+          if (!qrClientAllowed(query))
+            throw new APIError('FORBIDDEN', { code: 'QR_SESSION_RESTRICTED', message: 'Cette application demande une connexion complète : connecte-toi normalement.' })
         }),
       },
     ],
@@ -225,14 +248,22 @@ const invitedSignUp = (): BetterAuthPlugin => ({
       {
         method: 'POST',
         requireHeaders: true,
-        body: z.object({ invite: z.string().min(10).max(100), email: z.email().max(200), name: z.string().trim().min(1).max(60), password: z.string().min(1).max(128) }),
+        body: z.object({
+          invite: z.string().max(100).optional(),
+          email: z.email().max(200),
+          name: z.string().trim().min(1).max(60),
+          password: z.string().min(1).max(128),
+        }),
       },
       async (ctx) => {
         if (!appOrigins.has(ctx.headers?.get('origin') ?? '')) throw new APIError('FORBIDDEN', { code: 'BAD_ORIGIN', message: 'Origine refusée.' })
-        const invite = findInvite(ctx.body.invite)
-        if (!invite) throw new APIError('BAD_REQUEST', { code: 'INVALID_INVITE', message: 'Invitation invalide, expirée ou déjà utilisée.' })
+        // Inscription libre (SIGNUP=open) : l'invitation est facultative et donne en plus l'accès à ses apps
+        const key = ctx.body.invite?.trim() || null
+        const invite = key ? findInvite(key) : null
+        if (key && !invite) throw new APIError('BAD_REQUEST', { code: 'INVALID_INVITE', message: 'Invitation invalide, expirée ou déjà utilisée.' })
+        if (!invite && config.signup !== 'open') throw new APIError('BAD_REQUEST', { code: 'INVITE_REQUIRED', message: 'L’inscription se fait sur invitation.' })
         const email = ctx.body.email.trim().toLowerCase()
-        if (invite.email && invite.email !== email) throw new APIError('BAD_REQUEST', { code: 'INVITE_EMAIL', message: 'Cette invitation est réservée à une autre adresse.' })
+        if (invite?.email && invite.email !== email) throw new APIError('BAD_REQUEST', { code: 'INVITE_EMAIL', message: 'Cette invitation est réservée à une autre adresse.' })
         try {
           await assertStrongPassword(ctx.body.password)
         } catch (e) {
@@ -241,17 +272,21 @@ const invitedSignUp = (): BetterAuthPlugin => ({
         let user
         try {
           // Adresse vérifiée d'office si l'invitation lui était réservée (le lien est arrivé dans cette boîte)
-          user = await createAccount(email, ctx.body.name, ctx.body.password, 'user', invite.email === email)
+          user = await createAccount(email, ctx.body.name, ctx.body.password, 'user', !!invite?.email && invite.email === email)
         } catch (e) {
           throw new APIError('BAD_REQUEST', { code: 'EMAIL_TAKEN', message: (e as Error).message })
         }
-        if (!consumeInvite(invite.id, Number(user.id))) {
-          await ctx.context.internalAdapter.deleteUser(user.id)
-          throw new APIError('BAD_REQUEST', { code: 'INVALID_INVITE', message: 'Invitation déjà utilisée.' })
-        }
         const where = origin(ctx.headers)
-        audit('account_created', { userId: user.id, actorId: user.id, ...where, detail: { invite: invite.id, by: invite.createdBy } })
-        audit('invite_used', { userId: invite.createdBy, actorId: user.id, ...where, detail: { invite: invite.id, account: user.id } })
+        if (invite) {
+          const apps = redeemInvite(invite.id, Number(user.id))
+          if (apps === null) {
+            await ctx.context.internalAdapter.deleteUser(user.id)
+            throw new APIError('BAD_REQUEST', { code: 'INVALID_INVITE', message: 'Invitation déjà utilisée.' })
+          }
+          emitUser(user.id)
+          audit('invite_used', { userId: invite.createdBy, actorId: user.id, ...where, detail: { invite: invite.id, account: user.id, apps } })
+        }
+        audit('account_created', { userId: user.id, actorId: user.id, ...where, detail: invite ? { invite: invite.id, by: invite.createdBy } : { open: true } })
         if (config.mail && !user.emailVerified) await auth.api.sendVerificationEmail({ body: { email, callbackURL: '/' } }).catch(() => undefined)
         const session = await ctx.context.internalAdapter.createSession(user.id, false)
         await setSessionCookie(ctx, { session, user }, false)
@@ -286,7 +321,9 @@ const accessGuard = (): BetterAuthPlugin => ({
             return
           }
           const clientId = String((ctx.query as Record<string, unknown> | undefined)?.client_id ?? '')
-          if (clientId && !canUseClient(user, clientId)) throw ctx.redirect(`/acces-refuse?app=${encodeURIComponent(clientId)}`)
+          if (!clientId) return
+          const a = accessOf(user.id, clientId)
+          if (!a.allowed) throw ctx.redirect(`/acces-refuse?app=${encodeURIComponent(clientId)}&reason=${a.reason ?? ''}`)
         }),
       },
       {
@@ -329,6 +366,18 @@ const accessGuard = (): BetterAuthPlugin => ({
           const stored = (await providerApi(ctx).hashToken(out.access_token, 'access_token')) as string
           const owner = db.prepare('SELECT userId, clientId FROM oauthAccessToken WHERE token = ?').get(stored) as { userId: number | string | null; clientId: string } | undefined
           if (!owner?.userId) return
+          // Dernier contrôle de l'accès, quel que soit le chemin (reprise après connexion, code d'appareil, renouvellement) :
+          // l'autorisation reprise par le fournisseur après une connexion ne repasse pas par le contrôle de /oauth2/authorize
+          const a = accessOf(owner.userId, owner.clientId)
+          if (!a.allowed) {
+            dropAllTokens(owner.userId, owner.clientId)
+            throw new APIError('BAD_REQUEST', { error: 'access_denied', error_description: 'access to this application is not granted' })
+          }
+          // Première venue dans une app ouverte : l'accès est noté (il apparaît dans « Mes apps » et se retire comme un autre)
+          if (a.via === 'open') {
+            grant(owner.clientId, Number(owner.userId), { source: 'open' })
+            emitUser(owner.userId, owner.clientId)
+          }
           // Une app qui garde l'accès (offline_access) vit plus longtemps que la session du navigateur qui l'a autorisée :
           // ses jetons en sont détachés et se coupent par appareil, mot de passe, retrait de l'accès ou suspension du compte
           if (out.refresh_token)
@@ -420,14 +469,53 @@ const connectAudit = (): BetterAuthPlugin => ({
           }
           audit(kind, { userId: target ?? actor, actorId: actor, ...origin(ctx.headers), detail: Object.keys(detail).length ? detail : null })
           // Effets : un compte suspendu, supprimé, ou dont le mot de passe change, perd l'accès de toutes ses apps
-          if (ctx.path === '/admin/ban-user' || ctx.path === '/admin/set-user-password' || ctx.path === '/admin/revoke-user-sessions') if (target) dropAllTokens(target)
+          if (ctx.path === '/admin/ban-user' || ctx.path === '/admin/set-user-password' || ctx.path === '/admin/revoke-user-sessions')
+            if (target) {
+              dropAllTokens(target)
+              emitRevoke(target, kind)
+            }
           if (ctx.path === '/admin/remove-user' && target) {
             dropAllTokens(target)
             db.prepare('DELETE FROM client_access_users WHERE user_id = ?').run(Number(target))
             db.prepare('DELETE FROM mail_prefs WHERE user_id = ?').run(Number(target))
           }
-          if ((ctx.path === '/change-password' || ctx.path === '/reset-password') && actor) dropAllTokens(actor)
+          if (ctx.path === '/change-password' && actor) {
+            dropAllTokens(actor)
+            emitRevoke(actor, kind)
+          }
           if (ctx.path === '/oauth2/delete-client' && typeof body.client_id === 'string') deleteClientAccess(body.client_id)
+        }),
+      },
+    ],
+  },
+})
+
+// ---------------------------------------------------------------- revendications propres à l'app
+
+function appClaims(user: { id: string | number; role?: unknown }, clientId: string | null) {
+  const claims: Record<string, unknown> = { role: typeof user.role === 'string' ? user.role : 'user', groups: groupsOf(Number(user.id)) }
+  if (clientId) claims.app_role = accessOf(user.id, clientId).role
+  return claims
+}
+
+/**
+ * Connexion faite depuis l'écran d'une autorisation : le fournisseur reprend l'autorisation et renvoie l'adresse de
+ * l'app. Sans accès, la page « Accès refusé » s'affiche à la place (le code délivré ne servirait de toute façon à rien).
+ */
+const accessAfterLogin = (): BetterAuthPlugin => ({
+  id: 'connect-access-after-login',
+  hooks: {
+    after: [
+      {
+        matcher: (ctx) => !!(ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query,
+        handler: createAuthMiddleware(async (ctx) => {
+          const out = ctx.context.returned as { redirect?: boolean; url?: string } | undefined
+          const s = ctx.context.newSession
+          if (!out?.redirect || !out.url || !s) return
+          const clientId = new URLSearchParams(String((ctx.body as { oauth_query: unknown }).oauth_query)).get('client_id')
+          if (!clientId) return
+          const a = accessOf(s.user.id, clientId)
+          if (!a.allowed) return ctx.json({ redirect: true, url: `${config.publicUrl}/acces-refuse?app=${encodeURIComponent(clientId)}&reason=${a.reason ?? ''}` })
         }),
       },
     ],
@@ -461,6 +549,11 @@ const options = {
           resetPasswordTokenExpiresIn: 30 * 60,
           sendResetPassword: async ({ user, url }: { user: { email: string }; url: string }) =>
             sendMailSoon(user.email, 'Réinitialisation de ton mot de passe CONNECT.', `Choisis un nouveau mot de passe dans les 30 minutes :\n${url}\n\nSi tu n’as rien demandé, ignore ce message.`),
+          // Nouveau mot de passe : apps et sessions des apps maison coupées (le lien arrive sans session)
+          onPasswordReset: async ({ user }: { user: { id: string | number } }) => {
+            dropAllTokens(user.id)
+            emitRevoke(user.id, 'password_reset')
+          },
         }
       : {}),
     password: {
@@ -491,6 +584,13 @@ const options = {
     deleteUser: { enabled: false },
   },
   databaseHooks: {
+    // Toute création, modification ou suppression de compte (inscription, profil, rôle, suspension, adresse vérifiée,
+    // administration) part vers les apps maison, qui gardent une copie du compte
+    user: {
+      create: { after: async (user) => emitUser(user.id) },
+      update: { after: async (user) => emitUser(user.id) },
+      delete: { after: async (user) => emit({ type: 'user.deleted', userId: Number(user.id) }) },
+    },
     session: {
       update: {
         // Le rafraîchissement d'une session ne dépasse jamais sa fin fixée (connexion par QR code)
@@ -594,8 +694,9 @@ const options = {
       refreshTokenReuseInterval: 3600,
       // Seul un administrateur enregistre, consulte ou supprime les apps clientes
       clientPrivileges: ({ user }) => (user as { role?: string } | undefined)?.role === 'admin',
-      customIdTokenClaims: ({ user }) => ({ role: (user as { role?: string }).role ?? 'user' }),
-      customUserInfoClaims: ({ user }) => ({ role: (user as { role?: string }).role ?? 'user' }),
+      // role = rôle dans CONNECT. ; app_role = rôle dans l'app qui demande ; groups = groupes du compte
+      customIdTokenClaims: ({ user, metadata }) => appClaims(user, typeof metadata?.cid === 'string' ? metadata.cid : null),
+      customUserInfoClaims: ({ user, jwt }) => appClaims(user, typeof jwt?.azp === 'string' ? jwt.azp : typeof jwt?.client_id === 'string' ? jwt.client_id : null),
     }),
     // Appairage par code (TV, ordinateur) : l'appareil affiche un code et un QR, un appareil connecté valide sur /device
     oauthDeviceAuthorization({
@@ -608,6 +709,8 @@ const options = {
         return !!c && !c.disabled && grantsOf(c).includes(DEVICE_GRANT)
       },
     }),
+    // Après le fournisseur OIDC : ses hooks « after » tournent avant celui-ci
+    accessAfterLogin(),
   ],
 } satisfies BetterAuthOptions
 
@@ -628,10 +731,32 @@ export async function initAuth() {
   await runMigrations()
   if (config.adminEmail) {
     const r = db.prepare(`UPDATE "user" SET role = 'admin' WHERE lower(email) = ? AND (role IS NULL OR role <> 'admin')`).run(config.adminEmail)
-    if (r.changes) console.log(`[auth] rôle admin rendu à ${config.adminEmail}`)
+    if (r.changes) {
+      console.log(`[auth] rôle admin rendu à ${config.adminEmail}`)
+      const u = db.prepare('SELECT id FROM "user" WHERE lower(email) = ?').get(config.adminEmail) as { id: number } | undefined
+      if (u) emitUser(u.id)
+    }
   }
+  syncClientMetadata()
   if (!config.hcaptcha) console.warn('[auth] hCaptcha non configuré : connexion sans captcha')
   if (!config.mail) console.warn('[auth] e-mail non configuré : ni vérification d’adresse, ni mot de passe oublié, ni codes par e-mail')
+}
+
+/**
+ * Le jeton d'identité ne connaît de l'app que ses métadonnées : son identifiant y est recopié (« cid ») pour calculer
+ * le rôle dans l'app. Appelé au démarrage et après chaque création d'app.
+ */
+export function syncClientMetadata() {
+  for (const c of db.prepare('SELECT clientId, metadata FROM oauthClient').all() as { clientId: string; metadata: string | null }[]) {
+    let meta: Record<string, unknown> = {}
+    try {
+      meta = c.metadata ? (JSON.parse(c.metadata) as Record<string, unknown>) : {}
+    } catch {
+      meta = {}
+    }
+    if (meta.cid === c.clientId) continue
+    db.prepare('UPDATE oauthClient SET metadata = ? WHERE clientId = ?').run(JSON.stringify({ ...meta, cid: c.clientId }), c.clientId)
+  }
 }
 
 // ---------------------------------------------------------------- comptes
@@ -657,4 +782,5 @@ export async function setPassword(email: string, password: string) {
   // Un nouveau mot de passe déconnecte partout, apps comprises
   await ctx.internalAdapter.deleteUserSessions(String(row.id))
   dropAllTokens(row.id)
+  emitRevoke(row.id, 'password_set')
 }

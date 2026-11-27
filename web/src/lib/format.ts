@@ -94,6 +94,13 @@ export const AUDIT_LABELS: Record<string, string> = {
   admin_client_deleted: 'App supprimée',
   admin_client_secret: 'Secret d’app renouvelé',
   admin_client_access: 'Accès d’une app modifié',
+  admin_access_granted: 'Accès à une app donné',
+  admin_access_revoked: 'Accès à une app retiré',
+  admin_policy_changed: 'Règle d’accès d’une app modifiée',
+  admin_group_changed: 'Groupe modifié',
+  access_requested: 'Accès demandé',
+  access_request_decided: 'Demande d’accès traitée',
+  invite_redeemed: 'Invitation utilisée',
 }
 
 export const METHOD_LABELS: Record<string, string> = {
@@ -101,6 +108,7 @@ export const METHOD_LABELS: Record<string, string> = {
   passkey: 'passkey',
   qr: 'QR code',
   register: 'inscription',
+  connect: 'CONNECT.',
   '2fa-totp': 'code 2FA',
   '2fa-email': 'code par e-mail',
   '2fa-backup': 'code de secours',

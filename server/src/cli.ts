@@ -2,10 +2,12 @@
 //   create-user <email> <nom> [--admin]    (mot de passe demandé au clavier, ou CONNECT_PASSWORD)
 //   set-password <email>                    (idem)
 //   set-role <email> <user|admin>
-//   invite [--email adresse] [--note texte] (invitation au nom du premier admin)
+//   invite [--app id]… [--admin] [--uses n] [--email adresse] [--note texte] (invitation au nom du premier admin)
+//   grant <email> <app> [user|admin]        (accès à une app)   ·   revoke <email> <app>
+//   policy <app> <open|invite|request|admins|closed>
 //   create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent]
 //   list-clients
-//   import-distract <distract.db> [--secret-file fichier]  (comptes, mots de passe, liaisons, 2FA ; voir README)
+//   import-distract <distract.db> [--secret-file fichier] [--client distract]  (comptes, mots de passe, liaisons, 2FA, invitations, accès ; voir README)
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import { readFileSync } from 'node:fs'
@@ -60,6 +62,8 @@ export async function runCli(): Promise<boolean> {
         const [email, role] = args
         if (!email || (role !== 'user' && role !== 'admin')) throw new Error('Usage : set-role <email> <user|admin>')
         const r = db.prepare('UPDATE "user" SET role = ? WHERE lower(email) = ?').run(role, email.toLowerCase())
+        const u = db.prepare('SELECT id FROM "user" WHERE lower(email) = ?').get(email.toLowerCase()) as { id: number } | undefined
+        if (u) (await import('./events')).emitUser(u.id)
         console.log(r.changes ? `Rôle ${role} donné à ${email}` : 'Compte introuvable')
         break
       }
@@ -69,8 +73,49 @@ export async function runCli(): Promise<boolean> {
         const admin = db.prepare(`SELECT id FROM "user" WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as { id: number } | undefined
         if (!admin) throw new Error('Aucun admin : crée-le d’abord (create-user … --admin)')
         const { createInvite } = await import('./invites')
-        const inv = createInvite(admin.id, true, email, note)!
-        console.log(`Invitation valable 7 jours :\n${inv.url}`)
+        const apps: string[] = []
+        for (let v = flag(args, '--app'); v; v = flag(args, '--app')) apps.push(v)
+        const maxUses = Number(flag(args, '--uses') ?? 1)
+        const appRole = args.includes('--admin') ? 'admin' : 'user'
+        const inv = createInvite(admin.id, { apps, email, note, maxUses, appRole })
+        if ('error' in inv) throw new Error(inv.error)
+        console.log(`Invitation valable 7 jours${apps.length ? ` (${apps.join(', ')})` : ''} :\n${inv.url}`)
+        break
+      }
+      case 'grant':
+      case 'revoke': {
+        const [email, clientId, role] = args
+        if (!email || !clientId) throw new Error(`Usage : ${cmd} <email> <app>${cmd === 'grant' ? ' [user|admin]' : ''}`)
+        const u = db.prepare('SELECT id FROM "user" WHERE lower(email) = ?').get(email.toLowerCase()) as { id: number } | undefined
+        if (!u) throw new Error('Compte introuvable')
+        const { grant, revokeGrant } = await import('./access')
+        const { accessChanged } = await import('./effects')
+        if (cmd === 'grant') grant(clientId, u.id, { role: role === 'admin' ? 'admin' : 'user', source: 'admin', exact: true })
+        else revokeGrant(clientId, u.id)
+        accessChanged(u.id, clientId)
+        console.log(cmd === 'grant' ? `Accès à ${clientId} donné à ${email}` : `Accès à ${clientId} retiré à ${email}`)
+        break
+      }
+      case 'policy': {
+        const [clientId, mode] = args
+        const { isMode, setPolicy } = await import('./access')
+        if (!clientId || !isMode(mode)) throw new Error('Usage : policy <app> <open|invite|request|admins|closed>')
+        setPolicy(clientId, { mode })
+        ;(await import('./effects')).policyChanged(clientId)
+        console.log(`Règle de ${clientId} : ${mode}`)
+        break
+      }
+      case 'rename-client': {
+        // Identifiant lisible pour une app maison (ex. « distract ») : seulement avant tout jeton ou accès
+        const [from, to] = args
+        if (!from || !to || !/^[a-z0-9][a-z0-9-]{1,40}$/.test(to)) throw new Error('Usage : rename-client <client_id> <nouvel-id>')
+        if (db.prepare('SELECT 1 FROM oauthClient WHERE clientId = ?').get(to)) throw new Error('Identifiant déjà pris')
+        for (const t of ['oauthAccessToken', 'oauthRefreshToken', 'oauthConsent']) if ((db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE clientId = ?`).get(from) as { n: number }).n) throw new Error('L’app a déjà des jetons ou des accords')
+        const r = db.prepare('UPDATE oauthClient SET clientId = ? WHERE clientId = ?').run(to, from)
+        if (!r.changes) throw new Error('App introuvable')
+        db.prepare('UPDATE app_policies SET client_id = ? WHERE client_id = ?').run(to, from)
+        ;(await import('./auth')).syncClientMetadata()
+        console.log(`App renommée : ${to}`)
         break
       }
       case 'create-client': {
@@ -102,9 +147,10 @@ export async function runCli(): Promise<boolean> {
       }
       case 'import-distract': {
         const secretFile = flag(args, '--secret-file')
-        if (!args[0]) throw new Error('Usage : import-distract <distract.db> [--secret-file fichier]')
+        const client = flag(args, '--client') ?? null
+        if (!args[0]) throw new Error('Usage : import-distract <distract.db> [--secret-file fichier] [--client id-de-l-app]')
         const { importDistract } = await import('./importDistract')
-        const r = await importDistract(args[0], secretFile ? readFileSync(secretFile, 'utf8').trim() : null)
+        const r = await importDistract(args[0], secretFile ? readFileSync(secretFile, 'utf8').trim() : null, client)
         console.log(r)
         break
       }

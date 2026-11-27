@@ -1,6 +1,6 @@
 // Coque de l'espace connecté : panneau vertical (comme DISTRACT), groupes Compte et Administration, carte du profil.
 import { useQuery } from '@tanstack/react-query'
-import { Activity, AppWindow, Gauge, KeyRound, LayoutGrid, LogOut, Mail, Menu, MonitorSmartphone, ScrollText, ShieldCheck, Users, X } from 'lucide-react'
+import { Activity, AppWindow, Gauge, Inbox, KeyRound, LayoutGrid, LogOut, Mail, Menu, MonitorSmartphone, ScrollText, ShieldCheck, UsersRound, Users, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { Centered } from '@/pages/Public'
@@ -32,7 +32,10 @@ const ADMIN = [
   { to: '/admin', label: 'Tableau de bord', icon: Gauge, end: true },
   { to: '/admin/comptes', label: 'Comptes', icon: Users },
   { to: '/admin/apps', label: 'Apps clientes', icon: KeyRound },
+  { to: '/admin/groupes', label: 'Groupes', icon: UsersRound },
+  { to: '/admin/demandes', label: 'Demandes', icon: Inbox },
   { to: '/admin/invitations', label: 'Invitations', icon: Mail },
+  { to: '/admin/activite', label: 'Activité des apps', icon: Activity },
   { to: '/admin/journal', label: 'Journal', icon: ScrollText },
 ]
 
