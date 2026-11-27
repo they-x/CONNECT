@@ -63,6 +63,12 @@ export const config = {
   }),
   /** Apps qu'une connexion par QR code (accès prêté) peut ouvrir : l'app reçoit un accès qui finit à la même date */
   qrClients: list(env.QR_CLIENTS),
+  /**
+   * App Links Android : les QR codes de connexion (/link) s'ouvrent dans ces apps (ex. DISTRACT, qui les valide au nom du
+   * compte). Paquets et empreintes SHA-256 du certificat de signature, publiés dans /.well-known/assetlinks.json
+   */
+  androidPackages: list(env.ANDROID_APP_PACKAGES),
+  androidCertSha256: list(env.ANDROID_CERT_SHA256),
 }
 
 export type MailConfig = NonNullable<ReturnType<typeof mailConfig>>

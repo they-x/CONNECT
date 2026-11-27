@@ -107,6 +107,18 @@ for (const doc of ['openid-configuration', 'oauth-authorization-server']) {
 await app.register(serviceRoutes, { prefix: '/api/service' })
 await app.register(apiRoutes, { prefix: '/api' })
 
+// App Links Android : un QR code de connexion (/link) scanné avec l'appareil photo s'ouvre dans l'app qui sait le valider
+app.get('/.well-known/assetlinks.json', async (_req, reply) =>
+  reply.header('Cache-Control', 'public, max-age=3600').send(
+    config.androidPackages.length && config.androidCertSha256.length
+      ? config.androidPackages.map((pkg) => ({
+          relation: ['delegate_permission/common.handle_all_urls'],
+          target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: config.androidCertSha256 },
+        }))
+      : [],
+  ),
+)
+
 app.setErrorHandler((err, req, reply) => {
   const { statusCode } = err as { statusCode?: number }
   if ((err as { validation?: unknown }).validation) return reply.code(400).send({ error: 'bad_request', message: (err as Error).message })

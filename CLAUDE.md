@@ -42,6 +42,9 @@ Tests de bout en bout (scripts de session, hors dépôt) : instance jetable sur 
 par le CLI dans cette base, tunnel `ssh -N -L 3101:127.0.0.1:3101 root@192.168.1.25`. Interface : puppeteer-core +
 chrome-headless-shell, authentificateur WebAuthn virtuel par CDP. Tout arrêter et supprimer à la fin. Ne jamais lancer ces tests sur la base de prod.
 
+Tests croisés avec DISTRACT (instances :3101 / :3198, copies des bases) : voir le `CLAUDE.md` de DISTRACT
+(« CONNECT. »).
+
 Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, URL d'autorisation Google / Discord
 (Google refuse d'emblée une adresse de retour non déclarée ; Discord seulement après connexion).
 
@@ -64,3 +67,17 @@ Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, 
 - npm 11 : scripts d'installation autorisés dans `allowScripts` de `package.json` (better-sqlite3, esbuild).
 - Service : `RestrictAddressFamilies` doit garder `AF_NETLINK` (sinon `uv_interface_addresses` plante au démarrage).
 - Fichiers écrits par Python sous Windows = CRLF : un script shell envoyé à la VM casse. Normaliser en LF.
+- **Reprise d'une autorisation après connexion** : le fournisseur OIDC rappelle l'autorisation en interne, sans repasser
+  par les hooks de `/oauth2/authorize` (droits, QR). D'où le contrôle d'accès à la délivrance des jetons (hook « after »
+  de `/oauth2/token`), `accessAfterLogin` (page « Accès refusé » au lieu du retour à l'app) et le contrôle de
+  `oauth_query` dans `/connect/qr-claim`. Toute nouvelle règle d'accès doit vivre dans `accessOf` (access.ts).
+- Better Auth 1.7.28 : `adminCreateOAuthClient` exige la session d'un admin ; le CLI en ouvre une éphémère (cookie signé
+  par `serializeSignedCookie` de better-call) et la ferme ensuite.
+- `/oauth2/authorize` répond en JSON si la requête n'a pas l'air d'une navigation : `fetch` de Node impose
+  `sec-fetch-mode: cors` (tests : passer par `node:http`).
+- Événements vers les apps : émis dans la transaction en cours (`rp_events`), envoyés par le serveur ; ceux du CLI
+  partent au tour suivant du serveur (≤ 15 s). `accessChanged` / `policyChanged` (effects.ts) après tout changement
+  d'accès (jetons coupés, apps prévenues) : ne jamais modifier `app_grants`, groupes ou règles sans eux.
+- Ids des comptes : SQLite réattribue l'id du dernier compte supprimé. DISTRACT supprime sa copie à l'événement
+  `user.deleted` (et au rattrapage) : un nouvel inscrit ne peut pas hériter de données.
+- Limite de débit en base (`rateLimit`) : 10 connexions / 5 min par adresse ; en test, vider la table entre deux passes.

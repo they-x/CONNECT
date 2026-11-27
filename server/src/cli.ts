@@ -5,7 +5,7 @@
 //   invite [--app id]… [--admin] [--uses n] [--email adresse] [--note texte] (invitation au nom du premier admin)
 //   grant <email> <app> [user|admin]        (accès à une app)   ·   revoke <email> <app>
 //   policy <app> <open|invite|request|admins|closed>
-//   create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent]
+//   create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent] [--logout adresse]… [--mode open|invite|request|admins|closed]
 //   list-clients
 //   import-distract <distract.db> [--secret-file fichier] [--client distract]  (comptes, mots de passe, liaisons, 2FA, invitations, accès ; voir README)
 import { createInterface } from 'node:readline'
@@ -120,9 +120,21 @@ export async function runCli(): Promise<boolean> {
       }
       case 'create-client': {
         const skip = args.includes('--skip-consent')
+        const logout: string[] = []
+        for (let v = flag(args, '--logout'); v; v = flag(args, '--logout')) logout.push(v)
+        const mode = flag(args, '--mode')
         const [name, kind, ...redirects] = args.filter((a) => a !== '--skip-consent')
         if (!name || !['web', 'public', 'device'].includes(kind) || !redirects.length) throw new Error('Usage : create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent]')
-        const out = (await auth.api.adminCreateOAuthClient({
+        // Better Auth exige la session d'un admin pour créer une app : session éphémère du premier admin, fermée ensuite
+        const admin = db.prepare(`SELECT id FROM "user" WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as { id: number } | undefined
+        if (!admin) throw new Error('Aucun admin : crée-le d’abord (create-user … --admin)')
+        const ctx = await auth.$context
+        const temp = await ctx.internalAdapter.createSession(String(admin.id), true)
+        const { serializeSignedCookie } = await import('better-call')
+        const cookie = (await serializeSignedCookie(ctx.authCookies.sessionToken.name, temp.token, ctx.secret)).split(';')[0]
+        const out = (await auth.api
+          .adminCreateOAuthClient({
+          headers: new Headers({ cookie }),
           body: {
             client_name: name,
             redirect_uris: redirects,
@@ -134,8 +146,13 @@ export async function runCli(): Promise<boolean> {
             skip_consent: skip,
             enable_end_session: true,
             require_pkce: true,
+            ...(logout.length ? { post_logout_redirect_uris: logout } : {}),
           },
-        })) as { client_id: string; client_secret?: string }
+        })
+          .finally(() => ctx.internalAdapter.deleteSession(temp.token))) as { client_id: string; client_secret?: string }
+        const { isMode, setPolicy } = await import('./access')
+        setPolicy(out.client_id, { mode: isMode(mode) ? mode : 'invite' })
+        ;(await import('./auth')).syncClientMetadata()
         console.log(`client_id : ${out.client_id}`)
         if (out.client_secret) console.log(`client_secret (affiché une seule fois) : ${out.client_secret}`)
         break
@@ -158,7 +175,8 @@ export async function runCli(): Promise<boolean> {
         throw new Error(`Commande inconnue : ${cmd}`)
     }
   } catch (e) {
-    console.error((e as Error).message)
+    const body = (e as { body?: { message?: string; error_description?: string; error?: string } }).body
+    console.error(body?.error_description ?? body?.message ?? body?.error ?? ((e as Error).message || String(e)), process.env.CLI_DEBUG ? e : "")
     process.exit(1)
   }
   process.exit(0)
