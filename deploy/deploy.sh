@@ -1,58 +1,42 @@
 #!/bin/sh
-# Compile CONNECT. ici, l'envoie sur la machine et l'active, avec retour arrière si la santé échoue.
-#   ./deploy/deploy.sh [root@192.168.1.25]
-# La machine doit avoir été préparée par install.sh.
+# Construit l'image de CONNECT. sur la VM apps, la met en service et revient en arrière si /api/health échoue.
+#   ./deploy/deploy.sh [inferi@192.168.1.200]
+# La stack (compose.yaml, connect.env, sauvegarde) vit dans le dépôt infra-inferi : stacks/apps/connect,
+# copiée sur la VM dans /srv/stacks/connect. Penser à reporter le nouveau tag d'image dans ce dépôt.
 set -eu
 
-HOST="${1:-${CONNECT_HOST:-root@192.168.1.25}}"
+HOST="${1:-${CONNECT_HOST:-inferi@192.168.1.200}}"
 cd "$(dirname "$0")/.."
+[ -z "$(git status --porcelain)" ] || { echo "arbre de travail modifié : committer d'abord" >&2; exit 1; }
+rev=$(git rev-parse --short=12 HEAD)
 
-npm run build
-rev=$(git rev-parse --short=12 HEAD 2>/dev/null || echo local)
-rel="$(date +%Y%m%d-%H%M%S)-$rev"
-tmp=$(mktemp -d)
-mkdir -p "$tmp/$rel/server" "$tmp/$rel/web"
-cp -r server/dist "$tmp/$rel/server/dist"
-cp -r web/dist "$tmp/$rel/web/dist"
-cp package.json package-lock.json "$tmp/$rel/"
-cp deploy/connect.service "$tmp/$rel/"
-tar -C "$tmp" --owner=0 --group=0 -czf "$tmp/connect.tgz" "$rel"
+echo "construction de connect:$rev sur $HOST"
+git archive --format=tar HEAD | ssh "$HOST" REV="$rev" sh -c '
+  set -eu; d=$(mktemp -d); tar -C "$d" -xf -
+  sudo docker build -q --build-arg BUILD_REVISION="$REV" -t "connect:$REV" "$d" >/dev/null; rm -rf "$d"'
 
-echo "envoi de $rel vers $HOST"
-scp -q "$tmp/connect.tgz" "$HOST:/tmp/connect.tgz"
-rm -rf "$tmp"
-
-ssh "$HOST" REL="$rel" sh -s <<'EOF'
+ssh "$HOST" REV="$rev" sh -s <<'EOF2'
 set -eu
-cd /opt/connect/releases
-tar --no-same-owner -xzf /tmp/connect.tgz
-rm -f /tmp/connect.tgz
-cd "$REL"
-# Dépendances d'exécution seulement (better-sqlite3 compilé pour cette machine)
-PATH=/usr/local/bin:$PATH npm ci --omit=dev --no-audit --no-fund --loglevel=error
-chown -R root:root /opt/connect/releases/"$REL"
-install -m 644 connect.service /etc/systemd/system/connect.service
-systemctl daemon-reload
-prev=$(readlink /opt/connect/current 2>/dev/null || true)
+cd /srv/stacks/connect
+prev=$(sed -n 's/^ *image: connect:\(.*\)$/\1/p' compose.yaml | head -1)
 # Copie de la base avant chaque mise en service
-[ -f /var/lib/connect/connect.db ] && runuser -u connect -- /usr/local/sbin/connect-backup || true
-ln -sfn "/opt/connect/releases/$REL" /opt/connect/current.new && mv -T /opt/connect/current.new /opt/connect/current
-systemctl enable connect >/dev/null 2>&1
-systemctl restart connect
-port=$(grep -E '^PORT=' /etc/connect/connect.env | cut -d= -f2)
+sudo docker exec connect-backup sh /backup.sh now
+sed -i "s/image: connect:$prev/image: connect:$REV/" compose.yaml
+sudo docker compose up -d
 ok=
-for i in $(seq 1 30); do
-  if curl -fsS "http://127.0.0.1:${port:-3100}/api/health" >/dev/null 2>&1; then ok=1; break; fi
-  sleep 1
+for i in $(seq 1 40); do
+  [ "$(sudo docker inspect -f '{{.State.Health.Status}}' connect 2>/dev/null)" = healthy ] && { ok=1; break; }
+  sleep 2
 done
 if [ -z "$ok" ]; then
-  echo "CONNECT. ne répond pas : retour à la version précédente" >&2
-  journalctl -u connect -n 30 --no-pager -o cat >&2 || true
-  if [ -n "$prev" ]; then ln -sfn "$prev" /opt/connect/current; systemctl restart connect; fi
+  echo "CONNECT. ne répond pas : retour à connect:$prev" >&2
+  sudo docker logs --tail 30 connect >&2 || true
+  sed -i "s/image: connect:$REV/image: connect:$prev/" compose.yaml
+  sudo docker compose up -d
   exit 1
 fi
-curl -fsS "http://127.0.0.1:${port:-3100}/api/health"; echo
-# On garde les 5 dernières versions
-ls -1dt /opt/connect/releases/*/ | tail -n +6 | xargs -r rm -rf
-EOF
-echo "CONNECT. $rel en service sur $HOST"
+sudo docker exec connect node -e "fetch('http://127.0.0.1:3100/api/health').then(r=>r.text()).then(console.log)"
+# On garde les 3 dernières images
+sudo docker images connect --format '{{.Tag}}' | grep -v -x -e "$REV" -e "$prev" | tail -n +2 | sed 's/^/connect:/' | xargs -r sudo docker rmi >/dev/null 2>&1 || true
+EOF2
+echo "CONNECT. $rev en service sur $HOST : reporter « image: connect:$rev » dans infra-inferi/stacks/apps/connect/compose.yaml"
