@@ -6,10 +6,13 @@ import { build } from 'esbuild'
 
 const here = new URL('.', import.meta.url)
 const { version } = JSON.parse(await readFile(new URL('../package.json', here), 'utf8'))
-let revision = 'local'
-try {
-  revision = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim()
-} catch {}
+// Révision : BUILD_REVISION (build Docker, sans .git), sinon git
+let revision = process.env.BUILD_REVISION || 'local'
+if (!process.env.BUILD_REVISION) {
+  try {
+    revision = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim()
+  } catch {}
+}
 await build({
   entryPoints: [fileURLToPath(new URL('src/index.ts', here))],
   bundle: true,
