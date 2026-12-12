@@ -10,25 +10,28 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
   un client OIDC comme les autres ; rien de DISTRACT n'est importé ici (copies assumées : `clientIp.ts`, `HCaptcha.tsx`).
 - Une branche par sujet, PR vers `master` ; c'est le propriétaire du dépôt qui fusionne (ne jamais fusionner ni activer
   l'auto-merge).
-- **Déployer** : autorisé quand c'est la suite logique d'un travail demandé, avec `./deploy/deploy.sh` (build local,
-  envoi, retour arrière si `/api/health` échoue) ; vérifier les journaux après.
-- **Secrets** : jamais dans le dépôt, le front ou le chat. Ils vivent dans `/etc/connect/connect.env` sur la VM ; Claude
+- **Déployer** : autorisé quand c'est la suite logique d'un travail demandé, avec `./deploy/deploy.sh` (image construite
+  sur apps, retour arrière si `/api/health` échoue) ; vérifier les journaux après et reporter le tag d'image dans
+  `infra-inferi/stacks/apps/connect/compose.yaml`.
+- **Secrets** : jamais dans le dépôt, le front ou le chat. Ils vivent dans `/srv/stacks/connect/connect.env` sur apps
+  (chiffrés avec SOPS dans `infra-inferi`) ; Claude
   peut le lire pour vérifier une configuration sans afficher les valeurs.
 - Ne jamais se connecter ni créer de compte avec des mots de passe fournis par l'utilisateur. Le premier admin est créé
   par le propriétaire (`connect-cli create-user … --admin`).
-- En production sur **https://connect.inferi.fr** depuis le 2026-11-26 (Cloudflare → Zoraxy 192.168.1.173 → VM) avec
-  les comptes repris de DISTRACT : toute mise en service touche de vrais comptes. Domaine, Zoraxy et Cloudflare = le
+- En production sur **https://connect.inferi.fr** depuis le 2026-11-26 (Traefik sur apps) avec
+  les comptes repris de DISTRACT : toute mise en service touche de vrais comptes. Domaine, Freebox et Cloudflare = le
   propriétaire.
 - Identité visuelle = celle de DISTRACT (noir `#0A0A0A`, blanc, rouge `#E52222`, Doto / Space Mono / Inter, trame de
   points, surfaces plates à trait fin, pilule blanche active). Logo : `brand/make.py` (`npm run brand`).
 
 ## Infra
 
-- VM Debian 13 **192.168.1.25** (`ssh root@192.168.1.25`, clé ; si SSH échoue hors de la maison, demander au
-  propriétaire d'activer le VPN). Service `connect` (utilisateur `connect`, port 3100), Node 22 dans `/usr/local/bin`,
-  base `/var/lib/connect/connect.db` (SQLite WAL), sauvegarde 04:10 (`connect-backup.timer`, 14 jours),
-  versions dans `/opt/connect/releases`, lien `/opt/connect/current`.
-- Lire la base : `cd /opt/connect/current && node -e 'const D=require("better-sqlite3"); …'` (`{readonly:true}`).
+- Conteneur `connect` sur la VM **apps** 192.168.1.200 (`ssh inferi@192.168.1.200`, sudo), stack `infra-inferi/stacks/apps/connect`
+  (Komodo). Image `connect:<révision>` (Dockerfile), utilisateur node (uid 1000), port 3100 sur le réseau Docker `proxy`
+  seulement. Base `/srv/connect/data/connect.db` (SQLite WAL, `/data` dans le conteneur), copie 04:20 dans
+  `/srv/connect/backups` (conteneur `connect-backup`, 14 gardées).
+- CLI : `connect-cli …` sur apps (= `sudo docker exec -it connect node server/dist/index.js …`).
+- Lire la base : `sudo docker exec connect node -e 'const D=require("better-sqlite3"); …'` (`{readonly:true}`).
 
 ## Vérifier
 
@@ -36,10 +39,10 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 npm run check && npm run build
 ```
 
-Tests de bout en bout (scripts de session, hors dépôt) : instance jetable sur la VM via `systemd-run --unit=connect-test`
-(utilisateur `connect`, `PORT=3101`, `HOST=127.0.0.1`, `CONNECT_URL=http://localhost:3101`,
-`DATA_DIR=/var/lib/connect/test` vidé, `AUTH_SECRET` jetable, `ALLOW_HTTP_REDIRECT_HOSTS=127.0.0.1`), admin de test créé
-par le CLI dans cette base, tunnel `ssh -N -L 3101:127.0.0.1:3101 root@192.168.1.25`. Interface : puppeteer-core +
+Tests de bout en bout (scripts de session, hors dépôt) : conteneur jetable sur apps, même image
+(`docker run --rm --name connect-test -p 127.0.0.1:3101:3100 -v <dossier vide>:/data`, `CONNECT_URL=http://localhost:3101`,
+`AUTH_SECRET` jetable, `ALLOW_HTTP_REDIRECT_HOSTS=127.0.0.1`), admin de test créé par le CLI dans cette base, tunnel
+`ssh -N -L 3101:127.0.0.1:3101 inferi@192.168.1.200`. Interface : puppeteer-core +
 chrome-headless-shell, authentificateur WebAuthn virtuel par CDP. Tout arrêter et supprimer à la fin. Ne jamais lancer ces tests sur la base de prod.
 
 Tests croisés avec DISTRACT (instances :3101 / :3198, copies des bases) : voir le `CLAUDE.md` de DISTRACT
@@ -51,8 +54,9 @@ Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, 
 ## Pièges
 
 - Émetteur = `<CONNECT_URL>/api/auth` : changer `CONNECT_URL` invalide les jetons émis et les passkeys.
-- Pare-feu nftables : le port 3100 n'accepte que Zoraxy (192.168.1.173) et `lo`. Si Zoraxy change d'adresse, mettre à
-  jour `/etc/nftables.conf` et `TRUST_PROXY` ensemble, sinon le site tombe ou les IP clientes deviennent fausses.
+- `TRUST_PROXY` (fixé par la stack) = réseau Docker `proxy` de Traefik + Zoraxy tant qu'il relaie la Freebox. Le retirer
+  de la liste quand Zoraxy disparaît ; sans le bon proxy, les IP clientes deviennent fausses (limites de débit).
+- Événements vers les apps : source 192.168.1.200 (`CONNECT_EVENTS_FROM` côté DISTRACT).
 - Env : écrire les valeurs sans les afficher (fusion par script, sauvegarde `.avant-…`) ; le fichier reste `root:connect` 640.
 - Client OIDC *web* : retour https obligatoire ; http seulement pour les hôtes de `ALLOW_HTTP_REDIRECT_HOSTS` (essais).
 - Une app à secret s'identifie dans `Authorization`, pas dans le corps : dans un hook de `/oauth2/token`, lire l'app sur

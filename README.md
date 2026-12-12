@@ -3,8 +3,9 @@
 Identité et connexion unique (SSO) des apps inferi.fr : un compte, une connexion, et un fournisseur **OpenID Connect**
 pour DISTRACT et les apps à venir. Service à part de DISTRACT (sa propre machine, sa propre base, ses propres secrets).
 
-- Machine : VM Debian 13 **192.168.1.25** (`ssh root@192.168.1.25`, clé), service `connect`, port **3100**.
-- En production : **https://connect.inferi.fr** (Cloudflare → Zoraxy → VM). Port 3100 fermé au reste du réseau.
+- Machine : conteneur `connect` sur la VM **apps** 192.168.1.200 (`ssh inferi@192.168.1.200`, clé), depuis le 2026-12-12.
+  Stack Docker décrite dans le dépôt `infra-inferi` (`stacks/apps/connect`), pilotée par Komodo.
+- En production : **https://connect.inferi.fr** (Traefik sur apps). Le port 3100 n'est pas publié : seul Traefik y accède.
 - Émetteur OIDC : `<CONNECT_URL>/api/auth` ; découverte aussi à la racine (`/.well-known/openid-configuration`).
 
 ## Ce que fait CONNECT.
@@ -78,12 +79,13 @@ d'accès, invitations, activité des apps, journal complet (connexions, échecs,
 | `server/src/importDistract.ts` | Reprise des comptes de DISTRACT |
 | `web/` | React 19 + Vite 8 + Tailwind 4 + TanStack Query, identité visuelle de DISTRACT (Doto, Space Mono, Inter, trame de points, `#E52222`) |
 | `brand/make.py` | Génère le logo (deux anneaux de points, 13 points rouges sur 50) et les icônes de `web/public` |
-| `deploy/` | `install.sh` (machine neuve), `deploy.sh` (mise en service), `connect.service`, `connect.env.example` |
+| `Dockerfile` | Image de production (node 22.23 bookworm-slim, données dans `/data`, santé sur `/api/health`) |
+| `deploy/` | `deploy.sh` (construction de l'image sur apps et mise en service), `connect.env.example` |
 
-Données : `/var/lib/connect/connect.db` (SQLite WAL), sauvegarde chaque nuit à 04:10 dans `/var/lib/connect/backups`
-(14 jours, `connect-backup.timer`). Configuration : `/etc/connect/connect.env` (secrets, jamais dans le dépôt ;
-toutes les variables sont documentées dans `deploy/connect.env.example`). Versions installées :
-`/opt/connect/releases/<date>-<révision>`, lien `/opt/connect/current`, 5 versions gardées.
+Données : `/srv/connect/data/connect.db` sur apps (SQLite WAL, monté en `/data`), copie chaque nuit à 04:20 dans
+`/srv/connect/backups` (14 gardées, conteneur `connect-backup`), puis restic vers la Storage Box et PBS de la VM.
+Configuration : `/srv/stacks/connect/connect.env` (secrets ; chiffrée avec SOPS dans `infra-inferi`, jamais ici ;
+toutes les variables sont documentées dans `deploy/connect.env.example`). Images : `connect:<révision>`, 3 gardées.
 
 ## Commandes
 
@@ -97,15 +99,15 @@ npm run brand            # régénère le logo et les icônes
 npm run dev:server
 npm run dev:web
 
-# Machine neuve (une fois), puis mise en service (build local, envoi, retour arrière si la santé échoue)
-ssh root@192.168.1.25 'bash -s' < deploy/install.sh
-./deploy/deploy.sh                    # cible par défaut root@192.168.1.25
+# Mise en service : image construite sur apps depuis le commit courant, retour arrière si la santé échoue.
+# Reporter ensuite le tag affiché dans infra-inferi/stacks/apps/connect/compose.yaml.
+./deploy/deploy.sh                    # cible par défaut inferi@192.168.1.200
 
-# Journaux
-ssh root@192.168.1.25 journalctl -u connect -f -o cat
+# Journaux (ou Komodo › Stacks › connect)
+ssh inferi@192.168.1.200 sudo docker logs -f connect
 ```
 
-Administration en ligne de commande, sur la VM (`connect-cli` charge l'env et tourne sous l'utilisateur `connect`) :
+Administration en ligne de commande, sur apps (`connect-cli` = `docker exec -it connect node server/dist/index.js`) :
 
 ```bash
 connect-cli create-user <email> <nom> [--admin]      # mot de passe demandé au clavier
@@ -151,12 +153,15 @@ jointe par un tunnel SSH ; elles ne sont pas dans le dépôt (scripts de session
 
 ## Production (depuis le 2026-11-26)
 
-- **https://connect.inferi.fr** : Cloudflare (proxy) → Zoraxy 192.168.1.173 → VM `192.168.1.25:3100`.
-- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=192.168.1.173`,
+- **https://connect.inferi.fr** : Freebox → Traefik (VM apps) → conteneur `connect:3100`. Tant que la Freebox envoie
+  encore vers Zoraxy (192.168.1.173), celui-ci relaie vers Traefik.
+- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=172.19.0.0/16,192.168.1.173`
+  (réseau Docker `proxy` de Traefik, Zoraxy en transition ; fixé par la stack),
   `ALLOW_HTTP_REDIRECT_HOSTS` vide. hCaptcha, Discord, Google et SMTP reprennent les identifiants de DISTRACT
   (expéditeur affiché « CONNECT. ») ; état avant la mise en prod gardé dans `/etc/connect/connect.env.avant-prod`.
-- Pare-feu (`/etc/nftables.conf`) : port 3100 ouvert à Zoraxy et à la machine seulement (`http://192.168.1.25:3100`
-  ne répond plus depuis le réseau local). SSH non filtré.
+- Événements vers les apps : ils partent de 192.168.1.200 (la VM apps). DISTRACT les accepte via
+  `CONNECT_EVENTS_FROM=192.168.1.200` ; toute nouvelle app à webhook doit accepter cette adresse.
+- Ancienne machine (CT 107, 192.168.1.25, service systemd) arrêtée le 2026-12-12, gardée une semaine pour retour arrière.
 - Adresses de retour à déclarer chez les fournisseurs : `https://connect.inferi.fr/api/auth/callback/google` et
   `…/callback/discord` ; domaine `connect.inferi.fr` autorisé dans hCaptcha.
 - **Changer `CONNECT_URL` change l'émetteur** : jetons émis invalides, passkeys inutilisables. Ne plus y toucher.
