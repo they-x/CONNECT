@@ -153,10 +153,10 @@ jointe par un tunnel SSH ; elles ne sont pas dans le dépôt (scripts de session
 
 ## Production (depuis le 2026-11-26)
 
-- **https://connect.inferi.fr** : Freebox → Traefik (VM apps) → conteneur `connect:3100`. Tant que la Freebox envoie
-  encore vers Zoraxy (192.168.1.173), celui-ci relaie vers Traefik.
-- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=172.19.0.0/16,192.168.1.173`
-  (réseau Docker `proxy` de Traefik, Zoraxy en transition ; fixé par la stack),
+- **https://connect.inferi.fr** : Cloudflare → Freebox → Traefik (VM apps) → conteneur
+  `connect:3100`.
+- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=172.19.0.0/16`
+  (réseau Docker `proxy` de Traefik ; fixé par la stack),
   `ALLOW_HTTP_REDIRECT_HOSTS` vide. hCaptcha, Discord, Google et SMTP reprennent les identifiants de DISTRACT
   (expéditeur affiché « CONNECT. ») ; état avant la mise en prod gardé dans `/etc/connect/connect.env.avant-prod`.
 - Événements vers les apps : ils partent de 192.168.1.200 (la VM apps). DISTRACT les accepte via
