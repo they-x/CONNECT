@@ -176,9 +176,11 @@ liaisons.
 
 L'import se relance sans risque (`connect-cli import-distract`) : il ajoute les comptes créés depuis dans DISTRACT et les
 liaisons manquantes, sans toucher aux comptes déjà là. Tant que DISTRACT gère encore ses propres connexions, un mot de
-passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT,
-envoyée par `tar | ssh` vers `/var/lib/connect/import` (0700, utilisateur `connect`), avec `/var/lib/distract/auth.secret`
-pour la 2FA ; tout supprimer après l'import.
+passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT
+(`ssh root@192.168.1.4`, `/usr/local/bin/node`), envoyée avec `/var/lib/distract/auth.secret` (pour la 2FA) dans
+`/srv/connect/data/import/` sur apps (0700, uid 1000 : c'est le `/data` du conteneur), puis
+`connect-cli import-distract /data/import/distract.db --secret-file /data/import/auth.secret` ; supprimer le dossier
+après l'import. (Avant le 2026-12-12 : `/var/lib/connect/import` sur l'ancien CT 107.)
 
 ## DISTRACT client de CONNECT. (2026-11-27)
 
