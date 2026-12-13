@@ -153,10 +153,10 @@ jointe par un tunnel SSH ; elles ne sont pas dans le dépôt (scripts de session
 
 ## Production (depuis le 2026-11-26)
 
-- **https://connect.inferi.fr** : Freebox → Traefik (VM apps) → conteneur `connect:3100`. Tant que la Freebox envoie
-  encore vers Zoraxy (192.168.1.173), celui-ci relaie vers Traefik.
-- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=172.19.0.0/16,192.168.1.173`
-  (réseau Docker `proxy` de Traefik, Zoraxy en transition ; fixé par la stack),
+- **https://connect.inferi.fr** : Cloudflare → Freebox → Traefik (VM apps) → conteneur
+  `connect:3100`.
+- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=172.19.0.0/16`
+  (réseau Docker `proxy` de Traefik ; fixé par la stack),
   `ALLOW_HTTP_REDIRECT_HOSTS` vide. hCaptcha, Discord, Google et SMTP reprennent les identifiants de DISTRACT
   (expéditeur affiché « CONNECT. ») ; état avant la mise en prod gardé dans `/etc/connect/connect.env.avant-prod`.
 - Événements vers les apps : ils partent de 192.168.1.200 (la VM apps). DISTRACT les accepte via
@@ -176,9 +176,11 @@ liaisons.
 
 L'import se relance sans risque (`connect-cli import-distract`) : il ajoute les comptes créés depuis dans DISTRACT et les
 liaisons manquantes, sans toucher aux comptes déjà là. Tant que DISTRACT gère encore ses propres connexions, un mot de
-passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT,
-envoyée par `tar | ssh` vers `/var/lib/connect/import` (0700, utilisateur `connect`), avec `/var/lib/distract/auth.secret`
-pour la 2FA ; tout supprimer après l'import.
+passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT
+(`ssh root@192.168.1.4`, `/usr/local/bin/node`), envoyée avec `/var/lib/distract/auth.secret` (pour la 2FA) dans
+`/srv/connect/data/import/` sur apps (0700, uid 1000 : c'est le `/data` du conteneur), puis
+`connect-cli import-distract /data/import/distract.db --secret-file /data/import/auth.secret` ; supprimer le dossier
+après l'import. (Avant le 2026-12-12 : `/var/lib/connect/import` sur l'ancien CT 107.)
 
 ## DISTRACT client de CONNECT. (2026-11-27)
 

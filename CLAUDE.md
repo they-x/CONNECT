@@ -54,8 +54,7 @@ Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, 
 ## Pièges
 
 - Émetteur = `<CONNECT_URL>/api/auth` : changer `CONNECT_URL` invalide les jetons émis et les passkeys.
-- `TRUST_PROXY` (fixé par la stack) = réseau Docker `proxy` de Traefik + Zoraxy tant qu'il relaie la Freebox. Le retirer
-  de la liste quand Zoraxy disparaît ; sans le bon proxy, les IP clientes deviennent fausses (limites de débit).
+- `TRUST_PROXY` (fixé par la stack) = réseau Docker `proxy` de Traefik (`172.19.0.0/16`) ; sans le bon proxy, les IP clientes deviennent fausses (limites de débit).
 - Événements vers les apps : source 192.168.1.200 (`CONNECT_EVENTS_FROM` côté DISTRACT).
 - Env : écrire les valeurs sans les afficher (fusion par script, sauvegarde `.avant-…`) ; le fichier reste `root:connect` 640.
 - Client OIDC *web* : retour https obligatoire ; http seulement pour les hôtes de `ALLOW_HTTP_REDIRECT_HOSTS` (essais).
