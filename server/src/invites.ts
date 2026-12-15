@@ -209,3 +209,16 @@ export function redeemInvite(id: number, userId: number) {
 
 /** Ancien nom (inscription) : l'invitation est consommée par redeemInvite */
 export const consumeInvite = (id: number, userId: number) => redeemInvite(id, userId) !== null
+
+// Seul le client maison enregistré peut déclencher le retour SSO automatique.
+// Aucun paramètre d’URL fourni par le navigateur ne pilote cette redirection.
+export function invitationReturn(apps: string[]) {
+  if (apps.length !== 1 || apps[0] !== 'distract') return null
+  const client = db.prepare('SELECT redirectUris FROM oauthClient WHERE clientId = ? AND NOT COALESCE(disabled, 0)').get(apps[0]) as {redirectUris: string} | undefined
+  try {
+    const redirects: unknown = JSON.parse(client?.redirectUris ?? '[]')
+    if (Array.isArray(redirects) && redirects.includes('https://distract.inferi.fr/api/auth/connect/callback'))
+      return 'https://distract.inferi.fr/api/auth/connect/start'
+  } catch { /* configuration incomplète */ }
+  return null
+}

@@ -1,0 +1,262 @@
+// Le canal est un espace de données, pas un secret. Seul CONNECT attribue les applications.
+import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import SQLite from 'better-sqlite3'
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply, type preHandlerHookHandler } from 'fastify'
+import type { WebSocket } from 'ws'
+import { z } from 'zod'
+import { db } from './db'
+import { config } from './config'
+import { accessOf } from './access'
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS social_channels (key TEXT PRIMARY KEY, owner TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS social_apps (client TEXT PRIMARY KEY, channel TEXT NOT NULL REFERENCES social_channels(key));
+`)
+const key = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/)
+const setup = z.object({ key, owner: z.string().min(1), apps: z.array(z.string().min(1)).min(1).max(64) })
+type Room = {
+  api: FastifyInstance
+  data: SQLite.Database
+  connectSocket: (
+    socket: WebSocket,
+    user: number,
+    profile: number,
+    app: string,
+    check: () => Promise<string[] | null>,
+    log: unknown,
+  ) => void
+}
+const rooms = new Map<string, Room>()
+const factory = createRequire(import.meta.url)(import.meta.url.endsWith('.ts') ? '../dist/channel.cjs' : './channel.cjs') as (env: {
+  db: SQLite.Database
+  dir: string
+}) => { socialRoutes: (api: FastifyInstance) => Promise<void>; connectSocket: Room['connectSocket'] }
+function room(channel: string) {
+  const cached = rooms.get(channel)
+  if (cached) return cached
+  const dir = join(config.dataDir, 'channels', key.parse(channel))
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const data = new SQLite(join(dir, 'social.db'))
+  data.pragma('foreign_keys=ON')
+  data.pragma('journal_mode=WAL')
+  data.exec(`CREATE TABLE IF NOT EXISTS user(id INTEGER PRIMARY KEY,role TEXT);
+    CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES user(id),name TEXT NOT NULL,color INTEGER NOT NULL,created_at INTEGER NOT NULL,avatar_at INTEGER);`)
+  const api = Fastify({ routerOptions: { ignoreTrailingSlash: true } })
+  const { socialRoutes, connectSocket } = factory({ db: data, dir })
+  // Réserver la plage basse aux identifiants historiques et aux salons métier.
+  data
+    .prepare(
+      "INSERT INTO sqlite_sequence(name,seq) SELECT 'conversations',999999999 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='conversations')",
+    )
+    .run()
+  data.prepare("UPDATE sqlite_sequence SET seq=max(seq,999999999) WHERE name='conversations'").run()
+  api.register(socialRoutes)
+  const r = { api, data, connectSocket }
+  rooms.set(channel, r)
+  return r
+}
+function links() {
+  return db
+    .prepare(
+      `SELECT a.client,a.channel,c.owner FROM social_apps a JOIN social_channels c ON c.key=a.channel
+    JOIN oauthClient o ON o.clientId=a.client WHERE NOT COALESCE(o.disabled,0)`,
+    )
+    .all() as { client: string; channel: string; owner: string }[]
+}
+function authorized(user: number, app: string, channel: string) {
+  return links().some((l) => l.client === app && l.channel === channel) && accessOf(user, app).allowed
+}
+function profiles(channel: string, user: number) {
+  return room(channel).data.prepare('SELECT id,name,color FROM profiles WHERE user_id=?').all(user)
+}
+const profileInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  color: z.number().int(),
+  created: z.number().int().positive(),
+  avatar: z.number().int().positive().nullable().optional(),
+})
+function serviceIdentity(req: FastifyRequest) {
+  const user = Number(req.headers['x-connect-user']),
+    profile = Number(req.headers['x-connect-profile'])
+  const app = req.serviceApp!
+  const link = links().find((l) => l.client === app)
+  if (!link || !Number.isSafeInteger(user) || !accessOf(user, app).allowed || req.headers['x-social-channel'] !== link.channel) return
+  const r = room(link.channel)
+  if (!Number.isSafeInteger(profile) || profile <= 0) return
+  if (app === link.owner) {
+    const raw = req.headers['x-connect-person']
+    if (typeof raw !== 'string' || raw.length > 1500) return
+    let person
+    try {
+      person = profileInput.parse(JSON.parse(Buffer.from(raw, 'base64url').toString()))
+    } catch {
+      return
+    }
+    const role = (db.prepare('SELECT role FROM user WHERE id=?').get(user) as { role: string }).role
+    r.data.prepare('INSERT INTO user VALUES(?,?) ON CONFLICT(id) DO UPDATE SET role=excluded.role').run(user, role)
+    const update = r.data.prepare(`INSERT INTO profiles(id,user_id,name,color,created_at,avatar_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,color=excluded.color,avatar_at=excluded.avatar_at
+      WHERE profiles.user_id=excluded.user_id AND profiles.created_at=excluded.created_at`)
+    if (!update.run(profile, user, person.name, person.color, person.created, person.avatar ?? null).changes) return
+  }
+  if (!r.data.prepare('SELECT 1 FROM profiles WHERE user_id=? AND id=?').get(user, profile)) return
+  return { r, profile, user, app, channel: link.channel }
+}
+
+async function relay(req: FastifyRequest, reply: FastifyReply, r: Room, profile: number) {
+  const sub = (req.params as { '*': string })['*']
+  if (!/^[a-zA-Z0-9_/-]+$/.test(sub)) return reply.code(400).send({ error: 'invalid' })
+  const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''
+  const headers: Record<string, string> = { 'x-profile': String(profile) }
+  for (const name of ['content-type', 'x-file-name', 'range']) {
+    const v = req.headers[name]
+    if (typeof v === 'string') headers[name] = v
+  }
+  const response = await r.api.inject({
+    method: req.method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    url: '/' + sub + query,
+    headers,
+    payload: req.body as Buffer | undefined,
+  })
+  for (const name of ['content-type', 'content-range', 'content-disposition', 'accept-ranges']) {
+    const v = response.headers[name]
+    if (v) reply.header(name, v)
+  }
+  return reply.code(response.statusCode).header('Cache-Control', 'private, no-store').send(response.rawPayload)
+}
+
+export async function serviceSocial(app: FastifyInstance) {
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 80 * 1024 * 1024 }, (_r, b, d) => d(null, b))
+  // Réservé au service qui fournit les profils, pour son fil et ses recommandations.
+  app.get('/social/graph', async (req, reply) => {
+    const link = links().find((l) => l.owner === req.serviceApp && l.client === l.owner && l.channel === req.headers['x-social-channel'])
+    if (!link) return reply.code(403).send({ error: 'forbidden' })
+    const { data } = room(link.channel)
+    return {
+      people: data.prepare('SELECT * FROM social_profiles').all(),
+      friends: data.prepare('SELECT requester,addressee,status FROM friendships').all(),
+      blocks: data.prepare('SELECT profile_id,blocked_id FROM social_blocks').all(),
+    }
+  })
+  app.get('/social/inventory', async (req, reply) => {
+    const actor = serviceIdentity(req)
+    if (!actor || !links().some((l) => l.owner === actor.app && l.channel === actor.channel))
+      return reply.code(403).send({ error: 'forbidden' })
+    const { section, offset } = req.query as { section?: string; offset?: string }
+    const start = Number(offset ?? 0)
+    if (!Number.isSafeInteger(start) || start < 0) return reply.code(400).send({ error: 'invalid' })
+    const counts: Record<string, number> = {}
+    const entries = [
+      ['social_profiles', 'handle,bio,share_activity,discoverable,invisible,last_seen', 'profile_id=@id'],
+      ['social_blocks', 'blocked_id,created_at', 'profile_id=@id'],
+      ['friendships', 'requester,addressee,status,created_at,accepted_at', 'requester=@id OR addressee=@id'],
+      ['conversation_members', 'conversation_id,joined_at,last_read_id', 'profile_id=@id'],
+      ['messages', 'conversation_id,body,created_at,edited_at,deleted_at', 'author_id=@id'],
+      ['message_reactions', 'message_id,emoji', 'profile_id=@id'],
+      ['notifications', 'kind,created_at,read_at', 'profile_id=@id'],
+      ['chat_files', 'name,kind,size,created_at', 'uploader_id=@id'],
+    ]
+    reply.header('Cache-Control', 'private, no-store')
+    for (const [table, cols, where] of entries) {
+      if (section === table)
+        return actor.r.data
+          .prepare('SELECT ' + cols + ' FROM ' + table + ' WHERE ' + where + ' ORDER BY rowid LIMIT 51 OFFSET @start')
+          .all({ id: actor.profile, start })
+      counts[table] = actor.r.data
+        .prepare('SELECT COUNT(*) FROM ' + table + ' WHERE ' + where)
+        .pluck()
+        .get({ id: actor.profile }) as number
+    }
+    return section ? reply.code(404).send({ error: 'unknown' }) : counts
+  })
+  app.get('/social/profiles', async (req, reply) => {
+    const user = Number(req.headers['x-connect-user']),
+      channel = String(req.headers['x-social-channel'])
+    if (!Number.isSafeInteger(user) || !authorized(user, req.serviceApp!, channel)) return reply.code(403).send({ error: 'forbidden' })
+    return profiles(channel, user)
+  })
+  app.get('/social/ws', { websocket: true }, (socket, req) => {
+    const actor = serviceIdentity(req)
+    if (!actor) return socket.close(4003, 'forbidden')
+    const { r, user, profile, app, channel } = actor
+    r.connectSocket(socket, user, profile, app, async () => (authorized(user, app, channel) ? ['social'] : null), req.log)
+  })
+  app.route({
+    method: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
+    url: '/social/*',
+    bodyLimit: 80 * 1024 * 1024,
+    handler: async (req, reply) => {
+      const actor = serviceIdentity(req)
+      if (!actor) return reply.code(403).send({ error: 'forbidden' })
+      return relay(req, reply, actor.r, actor.profile)
+    },
+  })
+}
+
+export function socialRoutes(
+  app: FastifyInstance,
+  full: preHandlerHookHandler,
+  uid: (req: FastifyRequest) => number,
+  admin: preHandlerHookHandler,
+) {
+  app.get('/admin/channels', { preHandler: admin }, async () => ({
+    channels: db.prepare('SELECT key,owner FROM social_channels').all(),
+    links: links(),
+    clients: config.serviceApps
+      .filter((a) => a.token && db.prepare('SELECT 1 FROM oauthClient WHERE clientId=? AND NOT COALESCE(disabled,0)').get(a.clientId))
+      .map((a) => a.clientId),
+  }))
+  app.put('/admin/channels', { preHandler: admin }, async (req, reply) => {
+    const input = setup.safeParse(req.body)
+    if (!input.success) return reply.code(400).send({ error: 'invalid' })
+    const { key: channel, apps, owner } = input.data
+    const old = db.prepare('SELECT owner FROM social_channels WHERE key=?').get(channel) as { owner: string } | undefined
+    if (
+      !apps.includes(owner) ||
+      (old && old.owner !== owner) ||
+      apps.some(
+        (id) =>
+          !config.serviceApps.some((a) => a.clientId === id && a.token) ||
+          !db.prepare('SELECT 1 FROM oauthClient WHERE clientId=? AND NOT COALESCE(disabled,0)').get(id) ||
+          db.prepare('SELECT 1 FROM social_apps WHERE client=? AND channel!=?').get(id, channel),
+      )
+    )
+      return reply
+        .code(409)
+        .send({ error: 'invalid', message: 'Vérifie l’application principale, les jetons de service et les affectations existantes.' })
+    db.transaction(() => {
+      db.prepare('INSERT OR IGNORE INTO social_channels VALUES(?,?)').run(channel, owner)
+      db.prepare('DELETE FROM social_apps WHERE channel=?').run(channel)
+      for (const client of new Set(apps)) db.prepare('INSERT INTO social_apps VALUES(?,?)').run(client, channel)
+    })()
+    return { ok: true }
+  })
+  app.get('/me/social', { preHandler: full }, async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    const user = uid(req)
+    return [
+      ...new Set(
+        links()
+          .filter((l) => accessOf(user, l.client).allowed)
+          .map((l) => l.channel),
+      ),
+    ].map((channel) => ({ channel, profiles: profiles(channel, user) }))
+  })
+  app.route({
+    method: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
+    url: '/me/social/:channel/:profile/*',
+    preHandler: full,
+    handler: async (req, reply) => {
+      const { channel, profile } = req.params as { channel: string; profile: string }
+      const user = uid(req)
+      if (
+        !links().some((l) => l.channel === channel && accessOf(user, l.client).allowed) ||
+        !room(channel).data.prepare('SELECT 1 FROM profiles WHERE id=? AND user_id=?').get(Number(profile), user)
+      )
+        return reply.code(403).send({ error: 'forbidden' })
+      return relay(req, reply, room(channel), Number(profile))
+    },
+  })
+}

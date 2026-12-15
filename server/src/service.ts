@@ -1,3 +1,4 @@
+import { serviceSocial } from './social'
 // API de service : appels serveur à serveur d'une app maison (SERVICE_APPS), avec son jeton (SERVICE_TOKEN_<ID>).
 // Tout y est propre à cette app : l'app agit au nom d'un de ses admins (rôle admin dans l'app, ou admin de CONNECT.)
 // sur l'accès à l'app (donner, retirer, rôle), crée des invitations à l'app au nom d'un compte (dans son quota), valide
@@ -66,6 +67,7 @@ export async function serviceRoutes(app: FastifyInstance) {
     if (!a) return reply.code(404).send({ error: 'not_found' })
     req.serviceApp = a
   })
+  await app.register(serviceSocial)
   const appId = (req: FastifyRequest) => req.serviceApp!
   const via = (req: FastifyRequest) => ({ via: appId(req) })
 

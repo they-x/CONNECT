@@ -1,3 +1,4 @@
+import { SocialPage, ChannelsPage } from "@/pages/Social"
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -31,6 +32,8 @@ const router = createBrowserRouter([
       { path: '/appareils', element: <DevicesPage /> },
       { path: '/apps', element: <AppsPage /> },
       { path: '/activite', element: <ActivityPage /> },
+      { path: "/social", element: <SocialPage /> },
+      { path: "/admin/canaux", element: <ChannelsPage /> },
       { path: '/invitations', element: <InvitesPage /> },
       { path: '/admin', element: <AdminOverviewPage /> },
       { path: '/admin/comptes', element: <AdminUsersPage /> },

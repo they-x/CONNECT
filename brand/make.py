@@ -1,4 +1,4 @@
-"""Logo de CONNECT. : symbole (deux anneaux liés en trame de points, jonction rouge) et logotype en matrice de points.
+"""Logo de CONNECT. : symbole (deux anneaux liés en trame de points, jonction rouge) et logotype en capitales larges.
 
 Même grammaire que la flamme de DISTRACT : des points ronds sur une grille, quelques-uns en rouge #E52222.
 Produit brand/*.svg et, si Pillow est là, les icônes PNG de web/public.
@@ -61,22 +61,29 @@ FONT = {
 }
 
 
-def wordmark_svg(text='CONNECT.', cell=10, gap=1, color=WHITE):
-    r = cell * 0.42
-    x = 0
-    circles = []
+# Capitales vectorielles de substitution dessinées aux proportions de la référence
+# Horizon (Canva) de DISTRACT. La matrice historique reste réservée à la carte sociale.
+def wordmark_svg(text="CONNECT.", color=WHITE):
+    glyphs = {
+        'C': (136,'M135 40H93Q90 26 70 26Q42 26 42 50T70 74Q90 74 93 60H135Q131 100 70 100Q0 100 0 50T70 0Q131 0 135 40Z'),
+        'O': (140,'M0 50Q0 0 70 0T140 50T70 100T0 50ZM42 50Q42 74 70 74T98 50T70 26T42 50Z'),
+        'N': (138,'M0 100V0H52L98 55V0H138V100H88L40 44V100Z'),
+        'E': (117,'M0 0H117V26H42V38H111V61H42V74H117V100H0Z'),
+        'T': (130,'M0 0H130V29H86V100H44V29H0Z'),
+        'R': (136,'M0 100V0H87Q134 0 134 34Q134 54 112 61L137 100H89L70 68H42V100ZM42 26V43H78Q92 43 92 34Q92 26 78 26Z'),
+        'G': (140,'M138 34H94Q89 25 70 25Q42 25 42 50T70 75Q93 75 96 63H67V43H139V100H111L108 92Q92 100 64 100Q0 100 0 50T70 0Q130 0 138 34Z'),
+        'A': (150,'M0 100L48 0H102L150 100H104L98 85H52L46 100ZM62 61H88L75 28Z'),
+        'I': (42,'M0 0H42V100H0Z'),
+        'Z': (125,'M0 0H125V27L62 73H125V100H0V73L62 27H0Z'),
+        '.': (32,'M0 84A16 16 0 1 1 32 84A16 16 0 1 1 0 84Z'),
+    }
+    x, paths = 0, []
     for ch in text:
-        g = FONT[ch]
-        w = len(g[0])
-        for j, row in enumerate(g):
-            for i, c in enumerate(row):
-                if c == '#':
-                    fill = RED if ch == '.' else color
-                    circles.append(f'<circle cx="{x + i * cell + cell / 2:.1f}" cy="{j * cell + cell / 2:.1f}" r="{r:.2f}" fill="{fill}"/>')
-        x += (w + gap) * cell
-    width = x - gap * cell
-    h = 7 * cell
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.0f} {h}" width="{width:.0f}" height="{h}">\n' + '\n'.join(circles) + '\n</svg>'
+        width, path = glyphs[ch]
+        fill = RED if ch == '.' else color
+        paths.append(f'<path transform="translate({x})" fill="{fill}" fill-rule="evenodd" d="{path}"/>')
+        x += width + 6
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {x-6} 100" width="{x-6}" height="100">' + ''.join(paths) + '</svg>'
 
 
 def main():

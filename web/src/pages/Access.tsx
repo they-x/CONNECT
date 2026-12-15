@@ -3,6 +3,7 @@
 // groupes, activité de toutes les apps).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Plus, Trash2 } from 'lucide-react'
+import QRCode from 'qrcode'
 import { useState } from 'react'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router'
 import type { Me } from '@/components/Shell'
@@ -338,6 +339,7 @@ export function InviteForm({ data, onCreated, disabled }: { data: InvitesData; o
             <Dot /> {created.emailSent ? 'Envoyée par e-mail. Le lien, si tu veux le partager toi-même :' : 'Lien à partager (affiché une seule fois) :'}
           </p>
           <Copy value={created.url} />
+          <InviteQr key={created.url} url={created.url} />
         </div>
       )}
     </>
@@ -399,7 +401,7 @@ export function InvitePage() {
   const navigate = useNavigate()
   const session = authClient.useSession()
   const preview = useQuery({ queryKey: ['invite-preview', key], retry: false, queryFn: () => api<InvitePreview>('/invites/preview', { json: { key } }) })
-  const redeem = useMutation({ mutationFn: () => api<{ apps: { name: string; uri: string | null }[] }>('/me/invites/redeem', { json: { key } }) })
+  const redeem = useMutation({ mutationFn: () => api<{ resume?: string; apps: { name: string; uri: string | null }[] }>('/me/invites/redeem', { json: { key } }), onSuccess: ({ resume }) => { if (resume) location.replace(resume) } })
   const here = `/invite/${encodeURIComponent(key)}`
   const p = preview.data
   const what = p?.apps.length ? p.apps.map((a) => a.name).join(', ') : 'CONNECT.'
@@ -1069,4 +1071,12 @@ export function UserAccessCard({ userId, rows, groups, lastSeen, onDone }: { use
       {(put.error || del.error) && <ErrorLine>{((put.error || del.error) as Error).message}</ErrorLine>}
     </Card>
   )
+}
+
+function InviteQr({url}: {url: string}) {
+  const [image, setImage] = useState('')
+  return <div className="mt-3">
+    <Button type="button" onClick={() => image ? setImage('') : void QRCode.toDataURL(url, {width: 320}).then(setImage).catch(() => setImage('error'))}>{image ? 'Masquer' : 'QR code'}</Button>
+    {image === 'error' ? <ErrorLine>QR code indisponible.</ErrorLine> : image && <img className="mx-auto mt-3 w-60 max-w-full" src={image} alt="QR code de l’invitation" />}
+  </div>
 }

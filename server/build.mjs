@@ -1,3 +1,4 @@
+import './build-channel.mjs'
 // Serveur de CONNECT. en un seul fichier (dépendances gardées dans node_modules) + informations de version
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'

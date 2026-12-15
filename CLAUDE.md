@@ -84,3 +84,6 @@ Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, 
 - Ids des comptes : SQLite réattribue l'id du dernier compte supprimé. DISTRACT supprime sa copie à l'événement
   `user.deleted` (et au rattrapage) : un nouvel inscrit ne peut pas hériter de données.
 - Limite de débit en base (`rateLimit`) : 10 connexions / 5 min par adresse ; en test, vider la table entre deux passes.
+
+## Canaux sociaux et invitations
+Voir CANAUX.md pour les routes de service, les droits et la migration. Compiler le moteur de server/channel avec npm run build:server et lancer node --test server/social.test.mjs. Le retour après une invitation DISTRACT seule exige le client actif et son adresse de retour enregistrée. Identité visuelle de référence Horizon dans Canva, tracé vectoriel de substitution dans brand/make.py.

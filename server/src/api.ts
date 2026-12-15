@@ -1,3 +1,4 @@
+import { socialRoutes } from "./social"
 // API de CONNECT. hors Better Auth : espace du compte (appareils, apps autorisées, activité, invitations, QR, durée
 // d'un appareil) et administration (vue d'ensemble, fiche d'un compte, apps clientes et leurs droits, journal).
 // Les comptes eux-mêmes (création, rôle, suspension, mot de passe) passent par le plugin admin de Better Auth.
@@ -40,7 +41,7 @@ import { clientIp } from './clientIp'
 import { config } from './config'
 import { db } from './db'
 import { DEVICE_DURATIONS, dropAllTokens, listDevices, pendingDevice, revokeDevice, setDeviceDuration } from './devices'
-import { createInvite, findInvite, inviteRight, listInvites, quotaOf, redeemInvite, resetQuota, revokeInvite } from './invites'
+import { createInvite, findInvite, invitationReturn, inviteRight, listInvites, quotaOf, redeemInvite, resetQuota, revokeInvite } from './invites'
 import { mailEnabled, otpByMail, sendMailSoon, setOtpByMail } from './mail'
 import { answerQr, createQr, findQr, QR_DURATIONS } from './qr'
 
@@ -100,6 +101,7 @@ const clientName = (clientId: string) => clientInfo(clientId)?.name ?? clientId
 const safeIcon = (icon: string | null) => (icon && (/^https:\/\//.test(icon) || /^\/[\w./-]+$/.test(icon)) ? icon : null)
 
 export async function apiRoutes(app: FastifyInstance) {
+  socialRoutes(app, requireFull, uid, requireAdmin)
   const build = await import('node:fs').then((fs) => {
     try {
       return JSON.parse(fs.readFileSync(new URL('./build.json', import.meta.url), 'utf8')) as { version: string; revision: string }
@@ -278,7 +280,7 @@ export async function apiRoutes(app: FastifyInstance) {
     if (apps === null) return reply.code(409).send({ error: 'used', message: 'Tu as déjà utilisé cette invitation, ou elle vient d’être épuisée.' })
     accessChanged(uid(req))
     audit('invite_redeemed', { userId: uid(req), ...where(req), detail: { invite: inv.id, apps } })
-    return { ok: true, apps: apps.map((c) => ({ clientId: c, name: clientName(c), uri: clientInfo(c)?.uri ?? null })) }
+    return { ok: true, resume: invitationReturn(apps), apps: apps.map((c) => ({ clientId: c, name: clientName(c), uri: clientInfo(c)?.uri ?? null })) }
   })
 
   // ---------------------------------------------------------------- accès aux apps (compte)

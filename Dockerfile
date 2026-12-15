@@ -13,6 +13,7 @@ ARG BUILD_REVISION=local
 RUN BUILD_REVISION=$BUILD_REVISION npm run build && npm prune --omit=dev --no-audit --no-fund --loglevel=error
 
 FROM node:22.23-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3100 DATA_DIR=/data
 WORKDIR /app
 COPY --from=build /src/package.json /src/package-lock.json ./

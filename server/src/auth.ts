@@ -22,7 +22,7 @@ import { db } from './db'
 import { cleanDeviceName, dropAllTokens, expiredFamily, noteDevice, pendingDevice, takeDeviceDuration } from './devices'
 import { emit, emitRevoke, emitUser } from './events'
 import { otpByMail, sendMail, sendMailSoon } from './mail'
-import { findInvite, redeemInvite } from './invites'
+import { findInvite, invitationReturn, redeemInvite } from './invites'
 import { claimQr } from './qr'
 
 function authSecret() {
@@ -291,7 +291,7 @@ const invitedSignUp = (): BetterAuthPlugin => ({
         const session = await ctx.context.internalAdapter.createSession(user.id, false)
         await setSessionCookie(ctx, { session, user }, false)
         audit('sign_in', { userId: user.id, ...where, detail: { method: 'register' } })
-        return ctx.json({ ok: true })
+        return ctx.json({ ok: true, resume: invitationReturn(invite?.apps ?? []) })
       },
     ),
   },

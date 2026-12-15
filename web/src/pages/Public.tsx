@@ -35,7 +35,7 @@ export function RegisterPage() {
     if (cfg.data?.hcaptchaSiteKey && !captcha) return setError('Valide le captcha.')
     setBusy(true)
     setError(null)
-    const { data, error } = await authClient.$fetch<{ ok?: boolean; url?: string }>('/connect/register', {
+    const { data, error } = await authClient.$fetch<{ ok?: boolean; url?: string; resume?: string }>('/connect/register', {
       method: 'POST',
       body: { invite: keyFrom(invite) || undefined, name: name.trim(), email: email.trim().toLowerCase(), password },
       headers: captcha ? { 'x-captcha-response': captcha } : undefined,
@@ -45,6 +45,7 @@ export function RegisterPage() {
     if (error) return setError(authErrorMessage(error))
     // Inscription au milieu d'une autorisation OIDC : Better Auth renvoie l'adresse où reprendre (consentement ou app)
     if (oidc && data?.url) return location.assign(data.url)
+    if (!oidc && data?.resume) return location.replace(data.resume)
     navigate('/', { replace: true })
   }
 

@@ -26,12 +26,14 @@ const ACCOUNT = [
   { to: '/appareils', label: 'Appareils', icon: MonitorSmartphone },
   { to: '/apps', label: 'Apps', icon: AppWindow },
   { to: '/activite', label: 'Activité', icon: Activity },
+  { to: "/social", label: "Amis et messages", icon: UsersRound },
   { to: '/invitations', label: 'Invitations', icon: Mail },
 ]
 const ADMIN = [
   { to: '/admin', label: 'Tableau de bord', icon: Gauge, end: true },
   { to: '/admin/comptes', label: 'Comptes', icon: Users },
   { to: '/admin/apps', label: 'Apps clientes', icon: KeyRound },
+  { to: "/admin/canaux", label: "Canaux sociaux", icon: UsersRound },
   { to: '/admin/groupes', label: 'Groupes', icon: UsersRound },
   { to: '/admin/demandes', label: 'Demandes', icon: Inbox },
   { to: '/admin/invitations', label: 'Invitations', icon: Mail },

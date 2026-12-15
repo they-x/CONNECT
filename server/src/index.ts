@@ -1,3 +1,4 @@
+import websocket from '@fastify/websocket'
 // CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect des apps inferi.fr.
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -104,6 +105,7 @@ for (const doc of ['openid-configuration', 'oauth-authorization-server']) {
 }
 
 // Appels serveur à serveur des apps maison (jeton SERVICE_TOKEN), avant l'API du site (pas de session ni de cookie)
+await app.register(websocket, {options:{maxPayload:65536}})
 await app.register(serviceRoutes, { prefix: '/api/service' })
 await app.register(apiRoutes, { prefix: '/api' })
 
