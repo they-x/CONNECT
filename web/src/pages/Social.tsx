@@ -7,8 +7,19 @@ import { api } from '@/lib/api'
 import { dateTime } from '@/lib/format'
 
 type Person = { id: string; name: string; handle: string; relation: string }
-type MeSocial = Person & { shareActivity: boolean; discoverable: boolean; invisible: boolean; bio?: string }
-type Chat = { id: string; title: string; unread: number; members: Person[]; kind: string }
+type MeSocial = Person & {
+  shareActivity: boolean
+  discoverable: boolean
+  invisible: boolean
+  bio?: string
+}
+type Chat = {
+  id: string
+  title: string
+  unread: number
+  members: Person[]
+  kind: string
+}
 type Message = {
   id: number
   authorId: string | null
@@ -26,16 +37,22 @@ type Channel = { channel: string; profiles: { id: number; name: string }[] }
 export function SocialPage() {
   const { user, session } = useOutletContext<Me>()
   const [picked, pick] = useState('')
+  const source = new URLSearchParams(location.search).get('app')
   const rooms = useQuery({
-    queryKey: ['channels', user.id, session.id],
-    queryFn: () => api<Channel[]>('/me/social'),
+    queryKey: ['channels', user.id, session.id, source],
+    queryFn: () => api<Channel[]>('/me/social' + (source ? '?app=' + encodeURIComponent(source) : '')),
     enabled: !session.fixedUntil,
     gcTime: 0,
   })
   if (session.fixedUntil) return <ErrorLine>Ouvre une session personnelle pour accéder aux discussions.</ErrorLine>
   if (rooms.isError) return <ErrorLine>{rooms.error.message}</ErrorLine>
   if (!rooms.data) return <Spinner />
-  const choices = rooms.data.flatMap((c) => c.profiles.map((p) => ({ id: c.channel + '/' + p.id, label: c.channel + ' · ' + p.name })))
+  const choices = rooms.data.flatMap((c) =>
+    c.profiles.map((p) => ({
+      id: c.channel + '/' + p.id,
+      label: c.channel + ' · ' + p.name,
+    })),
+  )
   const selected = choices.find((c) => c.id === picked) ?? (choices.length === 1 ? choices[0] : undefined)
   return (
     <>
@@ -64,11 +81,21 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
   const [reply, replyTo] = useState<number>()
   const [before, older] = useState<number>()
   const key = ['channel', scope, path]
-  const read = <T,>(route: string) => ({ queryKey: [...key, route], queryFn: () => api<T>(path + route), gcTime: 0, refetchInterval: 6000 })
+  const read = <T,>(route: string) => ({
+    queryKey: [...key, route],
+    queryFn: () => api<T>(path + route),
+    gcTime: 0,
+    refetchInterval: 6000,
+  })
   const me = useQuery(read<MeSocial>('/me'))
   const people = useQuery(read<Contacts>('/friends'))
   const chats = useQuery(read<Chat[]>('/chats'))
-  const notices = useQuery(read<{ items: { id: number; kind: string; actor?: Person; read: boolean }[]; unread: number }>('/notifications'))
+  const notices = useQuery(
+    read<{
+      items: { id: number; kind: string; actor?: Person; read: boolean }[]
+      unread: number
+    }>('/notifications'),
+  )
   const chat = chats.data?.find((c) => c.id === active)
   const base = '/chats/' + active
   const messages = useQuery({
@@ -271,7 +298,14 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
                       <div className="mt-1 flex flex-wrap gap-2 text-xs">
                         <button onClick={() => replyTo(m.id)}>Répondre</button>
                         {['❤️', '👍', '😂'].map((emoji) => (
-                          <button key={emoji} onClick={() => act(base + '/messages/' + m.id + '/reactions', { emoji })}>
+                          <button
+                            key={emoji}
+                            onClick={() =>
+                              act(base + '/messages/' + m.id + '/reactions', {
+                                emoji,
+                              })
+                            }
+                          >
                             {emoji}
                             {m.reactions?.[emoji]?.length}
                           </button>
@@ -328,7 +362,12 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
   )
 }
 
-type Setup = { channels: { key: string; owner: string }[]; links: { client: string; channel: string }[]; clients: string[] }
+type Setup = {
+  channels: { key: string; owner: string }[]
+  links: { client: string; channel: string }[]
+  clients: string[]
+  owners: string[]
+}
 export function ChannelsPage() {
   const { user } = useOutletContext<Me>()
   const list = useQuery({
@@ -340,7 +379,11 @@ export function ChannelsPage() {
   const [owner, setOwner] = useState('')
   const [apps, setApps] = useState<string[]>([])
   const save = useMutation({
-    mutationFn: () => api('/admin/channels', { method: 'PUT', json: { key, owner, apps: [...new Set([owner, ...apps])] } }),
+    mutationFn: () =>
+      api('/admin/channels', {
+        method: 'PUT',
+        json: { key, owner, apps: [...new Set([owner, ...apps])] },
+      }),
     onSuccess: () => list.refetch(),
   })
   if (user.role !== 'admin') return <ErrorLine>Accès réservé à l’administration.</ErrorLine>
@@ -393,7 +436,7 @@ export function ChannelsPage() {
             Application qui fournit les profils
             <select className="ml-3 rounded bg-black p-2" required value={owner} onChange={(e) => setOwner(e.target.value)}>
               <option value="">Choisir</option>
-              {list.data?.clients.map((c) => (
+              {list.data?.owners.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>

@@ -15,7 +15,11 @@ CREATE TABLE IF NOT EXISTS social_channels (key TEXT PRIMARY KEY, owner TEXT NOT
 CREATE TABLE IF NOT EXISTS social_apps (client TEXT PRIMARY KEY, channel TEXT NOT NULL REFERENCES social_channels(key));
 `)
 const key = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/)
-const setup = z.object({ key, owner: z.string().min(1), apps: z.array(z.string().min(1)).min(1).max(64) })
+const setup = z.object({
+  key,
+  owner: z.string().min(1),
+  apps: z.array(z.string().min(1)).min(1).max(64),
+})
 type Room = {
   api: FastifyInstance
   data: SQLite.Database
@@ -32,7 +36,10 @@ const rooms = new Map<string, Room>()
 const factory = createRequire(import.meta.url)(import.meta.url.endsWith('.ts') ? '../dist/channel.cjs' : './channel.cjs') as (env: {
   db: SQLite.Database
   dir: string
-}) => { socialRoutes: (api: FastifyInstance) => Promise<void>; connectSocket: Room['connectSocket'] }
+}) => {
+  socialRoutes: (api: FastifyInstance) => Promise<void>
+  connectSocket: Room['connectSocket']
+}
 function room(channel: string) {
   const cached = rooms.get(channel)
   if (cached) return cached
@@ -43,8 +50,11 @@ function room(channel: string) {
   data.pragma('journal_mode=WAL')
   data.exec(`CREATE TABLE IF NOT EXISTS user(id INTEGER PRIMARY KEY,role TEXT);
     CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES user(id),name TEXT NOT NULL,color INTEGER NOT NULL,created_at INTEGER NOT NULL,avatar_at INTEGER);`)
+  data.exec(`CREATE TABLE IF NOT EXISTS retired_profiles(id INTEGER PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS push_origin(id INTEGER PRIMARY KEY);`)
   const api = Fastify({ routerOptions: { ignoreTrailingSlash: true } })
   const { socialRoutes, connectSocket } = factory({ db: data, dir })
+  data.exec('INSERT INTO push_origin SELECT COALESCE(MAX(id),0) FROM messages HAVING NOT EXISTS(SELECT 1 FROM push_origin)')
   // Réserver la plage basse aux identifiants historiques et aux salons métier.
   data
     .prepare(
@@ -65,11 +75,18 @@ function links() {
     )
     .all() as { client: string; channel: string; owner: string }[]
 }
+function clients() {
+  return (db.prepare('SELECT clientId FROM oauthClient WHERE NOT COALESCE(disabled,0)').all() as { clientId: string }[]).map(
+    (row) => row.clientId,
+  )
+}
 function authorized(user: number, app: string, channel: string) {
-  return links().some((l) => l.client === app && l.channel === channel) && accessOf(user, app).allowed
+  return links().some((l) => l.client === app && l.channel === channel && accessOf(user, l.owner).allowed) && accessOf(user, app).allowed
 }
 function profiles(channel: string, user: number) {
-  return room(channel).data.prepare('SELECT id,name,color FROM profiles WHERE user_id=?').all(user)
+  return room(channel)
+    .data.prepare('SELECT id,name,color FROM profiles WHERE id NOT IN (SELECT id FROM retired_profiles) AND user_id=?')
+    .all(user)
 }
 const profileInput = z.object({
   name: z.string().trim().min(1).max(100),
@@ -82,7 +99,8 @@ function serviceIdentity(req: FastifyRequest) {
     profile = Number(req.headers['x-connect-profile'])
   const app = req.serviceApp!
   const link = links().find((l) => l.client === app)
-  if (!link || !Number.isSafeInteger(user) || !accessOf(user, app).allowed || req.headers['x-social-channel'] !== link.channel) return
+  if (!link || !Number.isSafeInteger(user) || !authorized(user, app, link.channel) || req.headers['x-social-channel'] !== link.channel)
+    return
   const r = room(link.channel)
   if (!Number.isSafeInteger(profile) || profile <= 0) return
   if (app === link.owner) {
@@ -94,14 +112,19 @@ function serviceIdentity(req: FastifyRequest) {
     } catch {
       return
     }
-    const role = (db.prepare('SELECT role FROM user WHERE id=?').get(user) as { role: string }).role
+    const role = (
+      db.prepare('SELECT role FROM user WHERE id=?').get(user) as {
+        role: string
+      }
+    ).role
     r.data.prepare('INSERT INTO user VALUES(?,?) ON CONFLICT(id) DO UPDATE SET role=excluded.role').run(user, role)
     const update = r.data.prepare(`INSERT INTO profiles(id,user_id,name,color,created_at,avatar_at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,color=excluded.color,avatar_at=excluded.avatar_at
       WHERE profiles.user_id=excluded.user_id AND profiles.created_at=excluded.created_at`)
     if (!update.run(profile, user, person.name, person.color, person.created, person.avatar ?? null).changes) return
   }
-  if (!r.data.prepare('SELECT 1 FROM profiles WHERE user_id=? AND id=?').get(user, profile)) return
+  if (!r.data.prepare('SELECT 1 FROM profiles WHERE id NOT IN (SELECT id FROM retired_profiles) AND user_id=? AND id=?').get(user, profile))
+    return
   return { r, profile, user, app, channel: link.channel }
 }
 
@@ -130,21 +153,65 @@ async function relay(req: FastifyRequest, reply: FastifyReply, r: Room, profile:
 export async function serviceSocial(app: FastifyInstance) {
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 80 * 1024 * 1024 }, (_r, b, d) => d(null, b))
   // Réservé au service qui fournit les profils, pour son fil et ses recommandations.
-  app.get('/social/graph', async (req, reply) => {
-    const link = links().find((l) => l.owner === req.serviceApp && l.client === l.owner && l.channel === req.headers['x-social-channel'])
-    if (!link) return reply.code(403).send({ error: 'forbidden' })
-    const { data } = room(link.channel)
-    return {
-      people: data.prepare('SELECT * FROM social_profiles').all(),
-      friends: data.prepare('SELECT requester,addressee,status FROM friendships').all(),
-      blocks: data.prepare('SELECT profile_id,blocked_id FROM social_blocks').all(),
-    }
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/social/graph',
+    handler: async (req, reply) => {
+      const link = links().find((l) => l.owner === req.serviceApp && l.client === l.owner && l.channel === req.headers['x-social-channel'])
+      if (!link) return reply.code(403).send({ error: 'forbidden' })
+      const { data } = room(link.channel)
+      const input = z
+        .object({
+          profiles: z.array(z.tuple([z.number().int(), z.number().int(), z.number().int()])).min(1),
+          cursor: z.number().int().nonnegative().optional(),
+        })
+        .safeParse(req.body)
+      if (req.method === 'POST' && !input.success) return reply.code(400).send({ error: 'invalid' })
+      if (input.success) {
+        const ids = new Map(input.data.profiles.map(([id, user, created]) => [id, user + '-' + created]))
+        const known = data.prepare('SELECT id,user_id,created_at FROM profiles').all() as {
+          id: number
+          user_id: number
+          created_at: number
+        }[]
+        data.transaction(() => {
+          data.exec('DELETE FROM retired_profiles')
+          const retire = data.prepare('INSERT OR IGNORE INTO retired_profiles VALUES(?)')
+          for (const row of known) if (ids.get(row.id) !== row.user_id + '-' + row.created_at) retire.run(row.id)
+        })()
+      }
+      const cursor =
+        input.success && input.data.cursor !== undefined ? input.data.cursor : data.prepare('SELECT id FROM push_origin').pluck().get()
+      const next = data
+        .prepare('SELECT COALESCE(MAX(id),?) FROM (SELECT id FROM messages WHERE id>? ORDER BY id LIMIT 100)')
+        .pluck()
+        .get(cursor, cursor)
+      const notices = data
+        .prepare(
+          `SELECT DISTINCT m.conversation_id AS chat,p.user_id AS recipient FROM messages m
+      JOIN conversation_members c ON c.conversation_id=m.conversation_id JOIN profiles p ON p.id=c.profile_id
+      WHERE m.id>? AND m.id<=? AND m.deleted_at IS NULL AND m.author_id<>c.profile_id AND m.created_at>=c.joined_at
+      AND m.created_at>? AND COALESCE(c.last_read_id,0)<m.id AND c.profile_id NOT IN (SELECT id FROM retired_profiles)
+      AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.profile_id=m.author_id AND b.blocked_id=c.profile_id) OR (b.blocked_id=m.author_id AND b.profile_id=c.profile_id))`,
+        )
+        .all(cursor, next, Date.now() - 86400000)
+      return {
+        notices: (notices as { recipient: number }[]).filter((n) => accessOf(n.recipient, link.owner).allowed),
+        next,
+        people: data.prepare('SELECT * FROM social_profiles').all(),
+        friends: data.prepare('SELECT requester,addressee,status FROM friendships').all(),
+        blocks: data.prepare('SELECT profile_id,blocked_id FROM social_blocks').all(),
+      }
+    },
   })
   app.get('/social/inventory', async (req, reply) => {
     const actor = serviceIdentity(req)
     if (!actor || !links().some((l) => l.owner === actor.app && l.channel === actor.channel))
       return reply.code(403).send({ error: 'forbidden' })
-    const { section, offset } = req.query as { section?: string; offset?: string }
+    const { section, offset } = req.query as {
+      section?: string
+      offset?: string
+    }
     const start = Number(offset ?? 0)
     if (!Number.isSafeInteger(start) || start < 0) return reply.code(400).send({ error: 'invalid' })
     const counts: Record<string, number> = {}
@@ -181,7 +248,15 @@ export async function serviceSocial(app: FastifyInstance) {
     const actor = serviceIdentity(req)
     if (!actor) return socket.close(4003, 'forbidden')
     const { r, user, profile, app, channel } = actor
-    r.connectSocket(socket, user, profile, app, async () => (authorized(user, app, channel) ? ['social'] : null), req.log)
+    r.connectSocket(
+      socket,
+      user,
+      profile,
+      app,
+      async () =>
+        authorized(user, app, channel) && !r.data.prepare('SELECT 1 FROM retired_profiles WHERE id=?').get(profile) ? ['social'] : null,
+      req.log,
+    )
   })
   app.route({
     method: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
@@ -204,7 +279,8 @@ export function socialRoutes(
   app.get('/admin/channels', { preHandler: admin }, async () => ({
     channels: db.prepare('SELECT key,owner FROM social_channels').all(),
     links: links(),
-    clients: config.serviceApps
+    clients: clients(),
+    owners: config.serviceApps
       .filter((a) => a.token && db.prepare('SELECT 1 FROM oauthClient WHERE clientId=? AND NOT COALESCE(disabled,0)').get(a.clientId))
       .map((a) => a.clientId),
   }))
@@ -215,17 +291,18 @@ export function socialRoutes(
     const old = db.prepare('SELECT owner FROM social_channels WHERE key=?').get(channel) as { owner: string } | undefined
     if (
       !apps.includes(owner) ||
+      !config.serviceApps.some((a) => a.clientId === owner && a.token) ||
       (old && old.owner !== owner) ||
       apps.some(
         (id) =>
-          !config.serviceApps.some((a) => a.clientId === id && a.token) ||
           !db.prepare('SELECT 1 FROM oauthClient WHERE clientId=? AND NOT COALESCE(disabled,0)').get(id) ||
           db.prepare('SELECT 1 FROM social_apps WHERE client=? AND channel!=?').get(id, channel),
       )
     )
-      return reply
-        .code(409)
-        .send({ error: 'invalid', message: 'Vérifie l’application principale, les jetons de service et les affectations existantes.' })
+      return reply.code(409).send({
+        error: 'invalid',
+        message: 'Vérifie l’application principale, les jetons de service et les affectations existantes.',
+      })
     db.transaction(() => {
       db.prepare('INSERT OR IGNORE INTO social_channels VALUES(?,?)').run(channel, owner)
       db.prepare('DELETE FROM social_apps WHERE channel=?').run(channel)
@@ -236,10 +313,11 @@ export function socialRoutes(
   app.get('/me/social', { preHandler: full }, async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store')
     const user = uid(req)
+    const source = (req.query as { app?: string }).app
     return [
       ...new Set(
         links()
-          .filter((l) => accessOf(user, l.client).allowed)
+          .filter((l) => (!source || l.client === source) && accessOf(user, l.owner).allowed && accessOf(user, l.client).allowed)
           .map((l) => l.channel),
       ),
     ].map((channel) => ({ channel, profiles: profiles(channel, user) }))
@@ -249,11 +327,16 @@ export function socialRoutes(
     url: '/me/social/:channel/:profile/*',
     preHandler: full,
     handler: async (req, reply) => {
-      const { channel, profile } = req.params as { channel: string; profile: string }
+      const { channel, profile } = req.params as {
+        channel: string
+        profile: string
+      }
       const user = uid(req)
       if (
-        !links().some((l) => l.channel === channel && accessOf(user, l.client).allowed) ||
-        !room(channel).data.prepare('SELECT 1 FROM profiles WHERE id=? AND user_id=?').get(Number(profile), user)
+        !links().some((l) => l.channel === channel && l.client === l.owner && accessOf(user, l.owner).allowed) ||
+        !room(channel)
+          .data.prepare('SELECT 1 FROM profiles WHERE id NOT IN (SELECT id FROM retired_profiles) AND id=? AND user_id=?')
+          .get(Number(profile), user)
       )
         return reply.code(403).send({ error: 'forbidden' })
       return relay(req, reply, room(channel), Number(profile))

@@ -110,8 +110,34 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   const msg = await call(1, 'chats/' + group.id + '/messages', { body: 'Nouveau' })
   const result = await call(2, 'chats/' + group.id + '/messages/' + msg.id + '/reactions', { emoji: '👍' }, 'organize')
   assert.deepEqual(result.reactions['👍'], ['2'])
+  const graph = await call(1, 'graph', {
+    profiles: [
+      [1, 1, 123],
+      [2, 2, 123],
+      [3, 3, 123],
+    ],
+  })
+  assert.ok(graph.notices.some((n) => n.recipient === 2 && n.chat === Number(group.id)))
+  assert.deepEqual(
+    (
+      await call(1, 'graph', {
+        profiles: [
+          [1, 1, 123],
+          [2, 2, 123],
+        ],
+        cursor: graph.next,
+      })
+    ).notices,
+    [],
+  )
+  assert.deepEqual(
+    (await app.inject({ url: '/me/social?app=autre', headers: { test: 1 } })).json().map((c) => c.channel),
+    ['cle2'],
+  )
   await call(1, 'blocks/2', {})
   await call(2, 'chats/' + chat.id + '/messages', { body: 'refus' }, 'organize', 2, 'cle1', 403)
+  await call(1, 'graph', { profiles: [[1, 1, 123]] })
+  await call(2, 'me', null, 'organize', 2, 'cle1', 403)
   await app.inject({ method: 'PUT', url: '/admin/channels', payload: { key: 'cle1', owner: 'distract', apps: ['distract'] } })
   await call(2, 'chats', null, 'organize', 2, 'cle1', 403)
 })
