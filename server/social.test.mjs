@@ -81,6 +81,17 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   await call(1, 'friends/2/accept', {})
   assert.equal((await call(1, 'friends', null, 'organize')).friends[0].id, '2')
   const chat = await call(2, 'chats', { members: ['1'] })
+  const upload = await app.inject({
+    method: 'POST',
+    url: '/me/social/cle1/1/chats/' + chat.id + '/files',
+    headers: { test: 1, 'content-type': 'application/octet-stream', 'x-file-name': 'test.txt' },
+    payload: Buffer.from('texte de test'),
+  })
+  assert.equal(upload.statusCode, 200, upload.body)
+  const attached = await call(1, 'chats/' + chat.id + '/messages', { files: [upload.json().id] })
+  const file = '/me/social/cle1/2' + attached.files[0].path.replace(/^\/social/, '')
+  assert.equal((await app.inject({ url: file, headers: { test: 2 } })).body, 'texte de test')
+  assert.equal((await app.inject({ url: file, headers: { test: 3 } })).statusCode, 403)
   const ws = await app.injectWS('/service/social/ws', {
     headers: { client: 'organize', 'x-connect-user': '2', 'x-connect-profile': '2', 'x-social-channel': 'cle1' },
   })
@@ -97,7 +108,7 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   await call(1, 'chats/' + chat.id + '/messages', { body: 'salut' }, 'organize')
   assert.equal(await event, 'salut')
   ws.terminate()
-  assert.equal((await call(2, 'chats/' + chat.id + '/messages'))[0].body, 'salut')
+  assert.equal((await call(2, 'chats/' + chat.id + '/messages')).at(-1).body, 'salut')
   await call(3, 'chats/' + chat.id + '/messages', null, 'distract', 3, 'cle1', 404)
   await call(2, 'me', null, 'organize', 1, 'cle1', 403)
   await call(1, 'me', null, 'autre', 1, 'cle1', 403)

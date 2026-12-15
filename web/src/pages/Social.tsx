@@ -78,6 +78,10 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
   const [handle, update] = useState('')
   const [members, select] = useState<string[]>([])
   const [body, write] = useState('')
+  const [file, attach] = useState<File>()
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [inputId, resetInput] = useState(0)
   const [reply, replyTo] = useState<number>()
   const [before, older] = useState<number>()
   const key = ['channel', scope, path]
@@ -104,6 +108,10 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
     refetchInterval: before ? false : 3000,
   })
   const choose = (id: string) => {
+    if (uploading || mutation.isPending) return
+    attach(undefined)
+    resetInput((i) => i + 1)
+    setUploadError('')
     open(id)
     write('')
     replyTo(undefined)
@@ -114,11 +122,18 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
       api<{ id?: string }>(path + url, { method, json }),
     onSuccess: (r, v) => {
       if (v.url === '/chats' && r.id) {
-        choose(r.id)
+        open(r.id)
+        attach(undefined)
+        write('')
+        replyTo(undefined)
+        older(undefined)
+        resetInput((i) => i + 1)
         select([])
       }
       if (v.url === '/friends') update('')
       if (v.url === base + '/messages') {
+        attach(undefined)
+        resetInput((i) => i + 1)
         write('')
         replyTo(undefined)
         older(undefined)
@@ -127,6 +142,29 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
     },
   })
   const act = (url: string, json?: object, method = 'POST') => mutation.mutate({ url, json, method })
+  async function sendMessage() {
+    if (uploading || mutation.isPending || !chat) return
+    setUploadError('')
+    if (!file) return act(base + '/messages', { body, replyTo: reply })
+    if (file.size > 80 * 1024 * 1024 || !file.size) return setUploadError('Choisis un fichier non vide de 80 Mo au maximum.')
+    setUploading(true)
+    try {
+      const res = await fetch('/api' + path + base + '/files', {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) },
+        body: file,
+      })
+      const result = (await res.json()) as { id?: string; message?: string }
+      if (!res.ok || !result.id) throw Error(result.message || 'Envoi impossible.')
+      act(base + '/messages', { body, replyTo: reply, files: [result.id] })
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Envoi impossible.')
+    } finally {
+      setUploading(false)
+    }
+  }
   const last = messages.data?.at(-1)?.id
   useEffect(() => {
     if (!last || !chat?.unread || before || document.hidden) return
@@ -338,17 +376,31 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
-                  act(base + '/messages', { body, replyTo: reply })
+                  void sendMessage()
                 }}
               >
                 <Field
                   label="Message"
                   value={body}
-                  disabled={mutation.isPending}
+                  disabled={mutation.isPending || uploading}
                   maxLength={2000}
                   onChange={(e) => write(e.target.value)}
                 />
-                <Button className="mt-3" primary type="submit" busy={mutation.isPending} disabled={!body.trim()}>
+                <label className="mt-3 block text-sm">
+                  Pièce jointe
+                  <input
+                    key={inputId}
+                    className="mt-1 block max-w-full"
+                    type="file"
+                    disabled={uploading || mutation.isPending}
+                    onChange={(e) => {
+                      attach(e.target.files?.[0])
+                      setUploadError('')
+                    }}
+                  />
+                </label>
+                {uploadError && <ErrorLine>{uploadError}</ErrorLine>}
+                <Button className="mt-3" primary type="submit" busy={mutation.isPending || uploading} disabled={!body.trim() && !file}>
                   Envoyer
                 </Button>
               </form>

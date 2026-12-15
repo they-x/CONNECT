@@ -1,4 +1,5 @@
 // Le canal est un espace de données, pas un secret. Seul CONNECT attribue les applications.
+import { Readable } from 'node:stream'
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -131,6 +132,8 @@ function serviceIdentity(req: FastifyRequest) {
 async function relay(req: FastifyRequest, reply: FastifyReply, r: Room, profile: number) {
   const sub = (req.params as { '*': string })['*']
   if (!/^[a-zA-Z0-9_/-]+$/.test(sub)) return reply.code(400).send({ error: 'invalid' })
+  if (req.body instanceof Readable && (req.method !== 'POST' || !/^chats\/[0-9]+\/files$/.test(sub)))
+    return reply.code(415).send({ error: 'invalid_content' })
   const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''
   const headers: Record<string, string> = { 'x-profile': String(profile) }
   for (const name of ['content-type', 'x-file-name', 'range']) {
@@ -143,15 +146,26 @@ async function relay(req: FastifyRequest, reply: FastifyReply, r: Room, profile:
     headers,
     payload: req.body as Buffer | undefined,
   })
-  for (const name of ['content-type', 'content-range', 'content-disposition', 'accept-ranges']) {
+  for (const name of [
+    'content-type',
+    'content-range',
+    'content-disposition',
+    'accept-ranges',
+    'content-security-policy',
+    'cross-origin-resource-policy',
+  ]) {
     const v = response.headers[name]
     if (v) reply.header(name, v)
   }
   return reply.code(response.statusCode).header('Cache-Control', 'private, no-store').send(response.rawPayload)
 }
 
+function uploads(app: FastifyInstance) {
+  // Le moteur applique les limites de taille et les quotas au fil de la lecture.
+  app.addContentTypeParser('application/octet-stream', (_req, stream, done) => done(null, stream))
+}
 export async function serviceSocial(app: FastifyInstance) {
-  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 80 * 1024 * 1024 }, (_r, b, d) => d(null, b))
+  uploads(app)
   // Réservé au service qui fournit les profils, pour son fil et ses recommandations.
   app.route({
     method: ['GET', 'POST'],
@@ -322,24 +336,27 @@ export function socialRoutes(
       ),
     ].map((channel) => ({ channel, profiles: profiles(channel, user) }))
   })
-  app.route({
-    method: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
-    url: '/me/social/:channel/:profile/*',
-    preHandler: full,
-    handler: async (req, reply) => {
-      const { channel, profile } = req.params as {
-        channel: string
-        profile: string
-      }
-      const user = uid(req)
-      if (
-        !links().some((l) => l.channel === channel && l.client === l.owner && accessOf(user, l.owner).allowed) ||
-        !room(channel)
-          .data.prepare('SELECT 1 FROM profiles WHERE id NOT IN (SELECT id FROM retired_profiles) AND id=? AND user_id=?')
-          .get(Number(profile), user)
-      )
-        return reply.code(403).send({ error: 'forbidden' })
-      return relay(req, reply, room(channel), Number(profile))
-    },
+  app.register(async (personal) => {
+    uploads(personal)
+    personal.route({
+      method: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
+      url: '/me/social/:channel/:profile/*',
+      preHandler: full,
+      handler: async (req, reply) => {
+        const { channel, profile } = req.params as {
+          channel: string
+          profile: string
+        }
+        const user = uid(req)
+        if (
+          !links().some((l) => l.channel === channel && l.client === l.owner && accessOf(user, l.owner).allowed) ||
+          !room(channel)
+            .data.prepare('SELECT 1 FROM profiles WHERE id NOT IN (SELECT id FROM retired_profiles) AND id=? AND user_id=?')
+            .get(Number(profile), user)
+        )
+          return reply.code(403).send({ error: 'forbidden' })
+        return relay(req, reply, room(channel), Number(profile))
+      },
+    })
   })
 }
