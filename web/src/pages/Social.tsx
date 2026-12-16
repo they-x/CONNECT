@@ -6,7 +6,7 @@ import { Button, Card, CardHead, ErrorLine, Field, PageTitle, Spinner } from '@/
 import { api } from '@/lib/api'
 import { dateTime } from '@/lib/format'
 
-type Person = { id: string; name: string; handle: string; relation: string }
+type Person = { avatar?: string; id: string; name: string; handle: string; relation: string }
 type MeSocial = Person & {
   shareActivity: boolean
   discoverable: boolean
@@ -32,7 +32,7 @@ type Message = {
   replyTo?: { text: string }
 }
 type Contacts = Record<'friends' | 'incoming' | 'outgoing' | 'blocked', Person[]>
-type Channel = { channel: string; profiles: { id: number; name: string }[] }
+type Channel = { owner: string; channel: string; profiles: { id: number; name: string }[] }
 
 export function SocialPage() {
   const { user, session } = useOutletContext<Me>()
@@ -49,6 +49,7 @@ export function SocialPage() {
   if (!rooms.data) return <Spinner />
   const choices = rooms.data.flatMap((c) =>
     c.profiles.map((p) => ({
+      owner: c.owner,
       id: c.channel + '/' + p.id,
       label: c.channel + ' · ' + p.name,
     })),
@@ -67,12 +68,26 @@ export function SocialPage() {
         ))}
         {!choices.length && <p>Ouvre ton profil dans l’application principale du canal pour le retrouver ici.</p>}
       </div>
-      {selected && <Inbox key={session.id + selected.id} scope={session.id} path={'/me/social/' + selected.id} />}
+      {selected && <Inbox owner={selected.owner} key={session.id + selected.id} scope={session.id} path={'/me/social/' + selected.id} />}
     </>
   )
 }
 
-function Inbox({ path, scope }: { path: string; scope: string }) {
+function Avatar({ person, owner }: { person: Person; owner: string }) {
+  const avatar = person.avatar
+  const [failed, setFailed] = useState('')
+  const valid = owner === 'distract' && avatar && /^\/avatars\/\d{1,10}\.\d{1,15}$/.test(avatar) && avatar !== failed
+  return (
+    <span aria-hidden className="mr-2 inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/10 align-middle">
+      {valid ? (
+        <img src={'https://distract.inferi.fr/api' + avatar} alt="" className="size-full object-cover" loading="lazy"
+          referrerPolicy="no-referrer" onError={() => setFailed(avatar)} />
+      ) : person.name.trim().slice(0, 1).toLocaleUpperCase()}
+    </span>
+  )
+}
+
+function Inbox({ path, scope, owner }: { owner: string; path: string; scope: string }) {
   const qc = useQueryClient()
   const [active, open] = useState('')
   const [handle, update] = useState('')
@@ -221,6 +236,7 @@ function Inbox({ path, scope }: { path: string; scope: string }) {
             {(['incoming', 'outgoing', 'friends', 'blocked'] as const).map((group) =>
               people.data?.[group].map((p) => (
                 <div key={group + p.id} className="border-t border-line py-3">
+                  <Avatar owner={owner} person={p} />
                   <strong>{p.name}</strong> <small>@{p.handle}</small>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {group === 'incoming' && (

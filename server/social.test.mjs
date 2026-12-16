@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { mkdtempSync, rmSync, copyFileSync } from 'node:fs'
@@ -69,7 +70,7 @@ test('deux applications liées partagent un canal, les profils et les canaux res
         'x-connect-user': user,
         'x-connect-profile': profile,
         'x-social-channel': channel,
-        'x-connect-person': Buffer.from(JSON.stringify({ name: 'Profil' + profile, color: 1, created: 123 })).toString('base64url'),
+        'x-connect-person': Buffer.from(JSON.stringify({ name: 'Profil' + profile, color: 1, created: 123, avatar: 555 })).toString('base64url'),
       },
     })
     assert.equal(res.statusCode, status, res.body)
@@ -80,6 +81,9 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   await call(2, 'friends', { handle: a.handle })
   await call(1, 'friends/2/accept', {})
   assert.equal((await call(1, 'friends', null, 'organize')).friends[0].id, '2')
+  assert.equal((await call(1, 'friends', null, 'organize')).friends[0].avatar, '/avatars/2.555')
+  const shared = (await app.inject({ url: '/me/social?app=organize', headers: { test: 2 } })).json()
+  assert.equal(shared[0].owner, 'distract')
   const chat = await call(2, 'chats', { members: ['1'] })
   const upload = await app.inject({
     method: 'POST',
@@ -88,6 +92,14 @@ test('deux applications liées partagent un canal, les profils et les canaux res
     payload: Buffer.from('texte de test'),
   })
   assert.equal(upload.statusCode, 200, upload.body)
+  const oversized = await app.inject({
+    method: 'POST',
+    url: '/me/social/cle1/1/chats/' + chat.id + '/files',
+    headers: { test: 1, 'content-type': 'application/octet-stream', 'x-file-name': 'trop-grand.txt' },
+    payload: Buffer.alloc(50 * 1024 * 1024 + 1, 'a'),
+  })
+  assert.equal(oversized.statusCode, 413, oversized.body)
+  await call(1, 'chats/' + chat.id + '/messages', { files: ['1','2','3','4','5','6','7'] }, 'distract', 1, 'cle1', 400)
   const attached = await call(1, 'chats/' + chat.id + '/messages', { files: [upload.json().id] })
   const file = '/me/social/cle1/2' + attached.files[0].path.replace(/^\/social/, '')
   assert.equal((await app.inject({ url: file, headers: { test: 2 } })).body, 'texte de test')
@@ -145,10 +157,30 @@ test('deux applications liées partagent un canal, les profils et les canaux res
     (await app.inject({ url: '/me/social?app=autre', headers: { test: 1 } })).json().map((c) => c.channel),
     ['cle2'],
   )
+  const socket = (id) => app.injectWS('/service/social/ws', {
+    headers: { client: 'organize', 'x-connect-user': id, 'x-connect-profile': id, 'x-social-channel': 'cle1' },
+  })
+  const removed = await socket('2')
+  const closed = once(removed, 'close', { signal: AbortSignal.timeout(2000) })
+  const reduced = await call(1, 'graph', { profiles: [[1, 1, 123], [2, 2, 456]] })
+  assert.equal((await closed)[0], 4001)
+  assert.deepEqual(reduced.friends, [])
+  assert.ok(!reduced.people.some((p) => p.profile_id === 2))
+  assert.ok(!reduced.notices.some((n) => n.recipient === 2))
+  assert.deepEqual((await call(1, 'friends')).friends, [])
+  await call(1, 'chats/' + chat.id + '/messages', { body: 'profil retiré' }, 'distract', 1, 'cle1', 403)
+  await call(2, 'me', null, 'distract', 2, 'cle1', 403)
+  assert.equal((await app.inject({ url: file, headers: { test: 2 } })).statusCode, 403)
+  await call(1, 'graph', { profiles: [[1, 1, 123], [2, 2, 123]] })
+  assert.equal((await call(1, 'friends')).friends[0].id, '2')
   await call(1, 'blocks/2', {})
   await call(2, 'chats/' + chat.id + '/messages', { body: 'refus' }, 'organize', 2, 'cle1', 403)
   await call(1, 'graph', { profiles: [[1, 1, 123]] })
   await call(2, 'me', null, 'organize', 2, 'cle1', 403)
+  const unlinked = await socket('1')
+  const revoked = once(unlinked, 'close', { signal: AbortSignal.timeout(2000) })
   await app.inject({ method: 'PUT', url: '/admin/channels', payload: { key: 'cle1', owner: 'distract', apps: ['distract'] } })
-  await call(2, 'chats', null, 'organize', 2, 'cle1', 403)
+  assert.equal((await revoked)[0], 4003)
+  await call(1, 'chats', null, 'organize', 1, 'cle1', 403)
+  await call(1, 'me')
 })

@@ -93,7 +93,7 @@ export function socialOf(profileId: number): SocialRow {
 export const profileByHandle = (handle: string) =>
   (db.prepare('SELECT profile_id FROM social_profiles WHERE handle = ?').get(handle) as { profile_id: number } | undefined)?.profile_id
 
-export const profileBase = (id: number) => db.prepare('SELECT id, user_id, name, color FROM profiles WHERE id = ?').get(id) as ProfileBase | undefined
+export const profileBase = (id: number) => db.prepare('SELECT id, user_id, name, color FROM profiles WHERE id = ? AND id NOT IN (SELECT id FROM retired_profiles)').get(id) as ProfileBase | undefined
 
 export function updateSocial(profileId: number, patch: { handle?: string; bio?: string; shareActivity?: boolean; discoverable?: boolean; invisible?: boolean }) {
   const cur = socialOf(profileId)
@@ -136,7 +136,8 @@ export function relation(me: number, other: number): Relation {
   if (db.prepare('SELECT 1 FROM social_blocks WHERE profile_id = ? AND blocked_id = ?').get(other, me)) return 'blocked_by'
   const a = profileBase(me)
   const b = profileBase(other)
-  if (a && b && a.user_id === b.user_id) return 'family'
+  if (!a || !b) return 'none'
+  if (a.user_id === b.user_id) return 'family'
   const f = db.prepare('SELECT requester, status FROM friendships WHERE (requester = ? AND addressee = ?) OR (requester = ? AND addressee = ?)').get(me, other, other, me) as
     | { requester: number; status: string }
     | undefined
@@ -224,7 +225,7 @@ export function searchPeople(me: number, q: string): number[] {
   const rows = db
     .prepare(
       `SELECT p.id FROM profiles p LEFT JOIN social_profiles s ON s.profile_id = p.id
-       WHERE p.id != ? AND (s.handle LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
+       WHERE p.id NOT IN (SELECT id FROM retired_profiles) AND p.id != ? AND (s.handle LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
        ORDER BY (s.handle = ?) DESC, p.name LIMIT 40`,
     )
     .all(me, like, like, q.toLowerCase()) as { id: number }[]

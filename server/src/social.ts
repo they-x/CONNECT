@@ -23,6 +23,8 @@ const setup = z.object({
 })
 type Room = {
   api: FastifyInstance
+  kick: (id: number) => void
+  restrictApps: (apps: string[]) => void
   data: SQLite.Database
   connectSocket: (
     socket: WebSocket,
@@ -39,6 +41,8 @@ const factory = createRequire(import.meta.url)(import.meta.url.endsWith('.ts') ?
   dir: string
 }) => {
   socialRoutes: (api: FastifyInstance) => Promise<void>
+  kick: Room['kick']
+  restrictApps: Room['restrictApps']
   connectSocket: Room['connectSocket']
 }
 function room(channel: string) {
@@ -54,7 +58,7 @@ function room(channel: string) {
   data.exec(`CREATE TABLE IF NOT EXISTS retired_profiles(id INTEGER PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS push_origin(id INTEGER PRIMARY KEY);`)
   const api = Fastify({ routerOptions: { ignoreTrailingSlash: true } })
-  const { socialRoutes, connectSocket } = factory({ db: data, dir })
+  const { socialRoutes, connectSocket, kick, restrictApps } = factory({ db: data, dir })
   data.exec('INSERT INTO push_origin SELECT COALESCE(MAX(id),0) FROM messages HAVING NOT EXISTS(SELECT 1 FROM push_origin)')
   // Réserver la plage basse aux identifiants historiques et aux salons métier.
   data
@@ -64,7 +68,7 @@ function room(channel: string) {
     .run()
   data.prepare("UPDATE sqlite_sequence SET seq=max(seq,999999999) WHERE name='conversations'").run()
   api.register(socialRoutes)
-  const r = { api, data, connectSocket }
+  const r = { api, data, connectSocket, kick, restrictApps }
   rooms.set(channel, r)
   return r
 }
@@ -104,6 +108,7 @@ function serviceIdentity(req: FastifyRequest) {
     return
   const r = room(link.channel)
   if (!Number.isSafeInteger(profile) || profile <= 0) return
+  if (r.data.prepare('SELECT 1 FROM retired_profiles WHERE id=?').get(profile)) return
   if (app === link.owner) {
     const raw = req.headers['x-connect-person']
     if (typeof raw !== 'string' || raw.length > 1500) return
@@ -173,7 +178,7 @@ export async function serviceSocial(app: FastifyInstance) {
     handler: async (req, reply) => {
       const link = links().find((l) => l.owner === req.serviceApp && l.client === l.owner && l.channel === req.headers['x-social-channel'])
       if (!link) return reply.code(403).send({ error: 'forbidden' })
-      const { data } = room(link.channel)
+      const { data, kick } = room(link.channel)
       const input = z
         .object({
           profiles: z.array(z.tuple([z.number().int(), z.number().int(), z.number().int()])).min(1),
@@ -188,11 +193,13 @@ export async function serviceSocial(app: FastifyInstance) {
           user_id: number
           created_at: number
         }[]
+        const removed = known.filter((row) => ids.get(row.id) !== row.user_id + '-' + row.created_at)
         data.transaction(() => {
           data.exec('DELETE FROM retired_profiles')
           const retire = data.prepare('INSERT OR IGNORE INTO retired_profiles VALUES(?)')
-          for (const row of known) if (ids.get(row.id) !== row.user_id + '-' + row.created_at) retire.run(row.id)
+          for (const row of removed) retire.run(row.id)
         })()
+        for (const row of removed) kick(row.id)
       }
       const cursor =
         input.success && input.data.cursor !== undefined ? input.data.cursor : data.prepare('SELECT id FROM push_origin').pluck().get()
@@ -212,9 +219,9 @@ export async function serviceSocial(app: FastifyInstance) {
       return {
         notices: (notices as { recipient: number }[]).filter((n) => accessOf(n.recipient, link.owner).allowed),
         next,
-        people: data.prepare('SELECT * FROM social_profiles').all(),
-        friends: data.prepare('SELECT requester,addressee,status FROM friendships').all(),
-        blocks: data.prepare('SELECT profile_id,blocked_id FROM social_blocks').all(),
+        people: data.prepare('SELECT * FROM social_profiles WHERE profile_id NOT IN (SELECT id FROM retired_profiles)').all(),
+        friends: data.prepare('SELECT requester,addressee,status FROM friendships WHERE requester NOT IN (SELECT id FROM retired_profiles) AND addressee NOT IN (SELECT id FROM retired_profiles)').all(),
+        blocks: data.prepare('SELECT profile_id,blocked_id FROM social_blocks WHERE profile_id NOT IN (SELECT id FROM retired_profiles) AND blocked_id NOT IN (SELECT id FROM retired_profiles)').all(),
       }
     },
   })
@@ -322,6 +329,7 @@ export function socialRoutes(
       db.prepare('DELETE FROM social_apps WHERE channel=?').run(channel)
       for (const client of new Set(apps)) db.prepare('INSERT INTO social_apps VALUES(?,?)').run(client, channel)
     })()
+    rooms.get(channel)?.restrictApps(apps)
     return { ok: true }
   })
   app.get('/me/social', { preHandler: full }, async (req, reply) => {
@@ -334,7 +342,7 @@ export function socialRoutes(
           .filter((l) => (!source || l.client === source) && accessOf(user, l.owner).allowed && accessOf(user, l.client).allowed)
           .map((l) => l.channel),
       ),
-    ].map((channel) => ({ channel, profiles: profiles(channel, user) }))
+    ].map((channel) => ({ channel, owner: links().find((l) => l.channel === channel)?.owner, profiles: profiles(channel, user) }))
   })
   app.register(async (personal) => {
     uploads(personal)

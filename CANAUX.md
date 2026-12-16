@@ -25,3 +25,9 @@ Associer les applications dans CONNECT puis activer CONNECT_SOCIAL_CHANNEL sur D
 Le propriétaire transmet le registre des profils par POST /graph. CONNECT écarte les profils retirés ou réattribués et renvoie un curseur de messages. Les notifications ne contiennent ni extrait ni identité de l’auteur. La première lecture part du dernier message importé. Les profils retirés restent conservés dans l’historique, une suppression de compte doit aussi traiter ces archives.
 
 Les envois sont lus sous forme de flux, avec quotas et contrôle de format. Les téléchargements passent encore par un tampon en mémoire. Sur la VM apps, le service de sauvegarde crée une copie par canal avec les pièces jointes vérifiées. Tester régulièrement la restauration avant d’augmenter les quotas.
+
+## Vérifications de non-régression
+
+Lancer `node --test server/*.test.mjs` avec Node 22. Les bases temporaires utilisent des comptes fictifs. L’inscription passe par le gestionnaire Better Auth et valide la session, l’attribution d’accès et l’adresse du retour. Le navigateur et la dernière étape OIDC dans DISTRACT restent à vérifier séparément. Le test du canal contrôle les pièces jointes, le curseur des notifications et les fermetures WebSocket lors des retraits.
+
+Au prochain registre de profils reçu, un profil absent ou dont la date de création a changé perd ses connexions, sa visibilité et la possibilité de recevoir un nouveau message privé. L’historique reste consultable par les autres membres. Le retrait d’une application du canal ferme aussi ses connexions. Les photos DISTRACT sont chargées avec les droits de la session DISTRACT du navigateur. À défaut, le nom et l’initiale restent visibles.

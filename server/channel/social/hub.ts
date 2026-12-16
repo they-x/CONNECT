@@ -184,7 +184,7 @@ export function attach(
   let window = Date.now()
   let count = 0
   socket.on('message', (data, binary) => {
-    if (binary) return
+    if (binary || socket.readyState !== 1) return
     if (Date.now() - window > 10_000) {
       window = Date.now()
       count = 0
@@ -225,3 +225,9 @@ export function kick(profileId: number) {
 
 /** Nombre de profils connectés (page État) */
 export const connectedCount = () => conns.size
+
+// Un retrait du canal s'applique aussi aux connexions déjà ouvertes.
+export function restrictApps(apps: string[]) {
+  for (const set of conns.values())
+    for (const c of set) if (!apps.includes(c.app)) c.socket.close(4003, 'app_removed')
+}

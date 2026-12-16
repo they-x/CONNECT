@@ -191,3 +191,5 @@ export function connectSocket(socket:import("ws").WebSocket, userId:number, prof
   socket.send(JSON.stringify({type:'hello',me:me(profileId),unread:unreadCount(profileId),unreadChats:unreadChats(profileId)}))
   attach(socket,{userId,profileId,app,features:['social'],check},log)
 }
+
+export { kick, restrictApps } from './hub'
