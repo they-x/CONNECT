@@ -231,3 +231,12 @@ export function restrictApps(apps: string[]) {
   for (const set of conns.values())
     for (const c of set) if (!apps.includes(c.app)) c.socket.close(4003, 'app_removed')
 }
+
+// Les salons d’assistance et d’activité appartiennent à leur application.
+// Ne jamais diffuser leurs messages aux autres applications du canal.
+export function deliverRoom(app: string, profile: number, event: unknown) {
+  const text = JSON.stringify(event)
+  for (const c of conns.get(profile) ?? []) {
+    if (c.app === app && c.socket.readyState === 1) c.socket.send(text)
+  }
+}

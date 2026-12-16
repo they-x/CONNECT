@@ -26,7 +26,6 @@ const ACCOUNT = [
   { to: '/appareils', label: 'Appareils', icon: MonitorSmartphone },
   { to: '/apps', label: 'Apps', icon: AppWindow },
   { to: '/activite', label: 'Activité', icon: Activity },
-  { to: "/social", label: "Amis et messages", icon: UsersRound },
   { to: '/invitations', label: 'Invitations', icon: Mail },
 ]
 const ADMIN = [

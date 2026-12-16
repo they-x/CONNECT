@@ -192,4 +192,4 @@ export function connectSocket(socket:import("ws").WebSocket, userId:number, prof
   attach(socket,{userId,profileId,app,features:['social'],check},log)
 }
 
-export { kick, restrictApps } from './hub'
+export { kick, restrictApps, deliverRoom } from './hub'

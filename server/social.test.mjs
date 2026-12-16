@@ -42,6 +42,8 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   db.exec(
     "CREATE TABLE user(id INTEGER PRIMARY KEY,name TEXT,role TEXT);INSERT INTO user VALUES (1,'A','user'),(2,'B','user'),(3,'C','user');CREATE TABLE oauthClient(clientId TEXT,disabled INTEGER);INSERT INTO oauthClient VALUES ('distract',0),('organize',0),('autre',0)",
   )
+  db.exec('ALTER TABLE oauthClient ADD COLUMN clientSecret TEXT')
+  db.prepare("UPDATE oauthClient SET clientSecret=? WHERE clientId='organize'").run((await import('node:crypto')).createHash('sha256').update('test').digest('base64url'))
   await app.register(websocket)
   socialRoutes(
     app,
@@ -82,9 +84,13 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   await call(1, 'friends/2/accept', {})
   assert.equal((await call(1, 'friends', null, 'organize')).friends[0].id, '2')
   assert.equal((await call(1, 'friends', null, 'organize')).friends[0].avatar, '/avatars/2.555')
+  const relay = (profile, auth = 'test') => app.inject({url:'/federation/organize/chats',headers:{authorization:'Basic '+Buffer.from('organize:'+auth).toString('base64'),'x-connect-user':'1','x-connect-profile':String(profile)}})
+  assert.equal((await relay(2)).statusCode,403)
+  assert.equal((await relay(1,'bad')).statusCode,403)
   const shared = (await app.inject({ url: '/me/social?app=organize', headers: { test: 2 } })).json()
   assert.equal(shared[0].owner, 'distract')
   const chat = await call(2, 'chats', { members: ['1'] })
+  assert.equal((await relay(1)).json()[0].id,chat.id)
   const upload = await app.inject({
     method: 'POST',
     url: '/me/social/cle1/1/chats/' + chat.id + '/files',
@@ -107,6 +113,20 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   const ws = await app.injectWS('/service/social/ws', {
     headers: { client: 'organize', 'x-connect-user': '2', 'x-connect-profile': '2', 'x-social-channel': 'cle1' },
   })
+  const scoped = await app.injectWS('/service/social/ws', {
+    headers: { client: 'distract', 'x-connect-user': '2', 'x-connect-profile': '2', 'x-social-channel': 'cle1',
+      'x-connect-person': Buffer.from(JSON.stringify({name:'Profil2',color:1,created:123,avatar:555})).toString('base64url') },
+  })
+  const frame = { kind:'support', chatId:'44', event:{ type:'chat.message', chatId:'44', message:{body:'aide'} } }
+  await call(2, 'room', frame, 'organize', 2, 'cle1', 403)
+  await call(2, 'room', {...frame,chatId:'42'}, 'distract', 2, 'cle1', 400)
+  const privateMessage = new Promise((resolve,reject) => {
+    const timer=setTimeout(()=>reject(Error('Assistance inaccessible')),2000)
+    scoped.on('message', raw=>{
+      const msg=JSON.parse(raw.toString())
+      if(msg.type==='chat.message') {clearTimeout(timer);resolve(msg)}
+    })
+  })
   const event = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error('Message temps réel absent')), 2000)
     ws.on('message', (data) => {
@@ -117,6 +137,9 @@ test('deux applications liées partagent un canal, les profils et les canaux res
       }
     })
   })
+  await call(2, 'room', frame)
+  assert.deepEqual(await privateMessage,frame.event)
+  scoped.terminate()
   await call(1, 'chats/' + chat.id + '/messages', { body: 'salut' }, 'organize')
   assert.equal(await event, 'salut')
   ws.terminate()

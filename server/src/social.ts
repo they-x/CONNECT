@@ -1,4 +1,5 @@
 // Le canal est un espace de données, pas un secret. Seul CONNECT attribue les applications.
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
@@ -23,6 +24,7 @@ const setup = z.object({
 })
 type Room = {
   api: FastifyInstance
+  deliverRoom: (app: string, profile: number, event: unknown) => void
   kick: (id: number) => void
   restrictApps: (apps: string[]) => void
   data: SQLite.Database
@@ -41,6 +43,7 @@ const factory = createRequire(import.meta.url)(import.meta.url.endsWith('.ts') ?
   dir: string
 }) => {
   socialRoutes: (api: FastifyInstance) => Promise<void>
+  deliverRoom: Room['deliverRoom']
   kick: Room['kick']
   restrictApps: Room['restrictApps']
   connectSocket: Room['connectSocket']
@@ -58,7 +61,7 @@ function room(channel: string) {
   data.exec(`CREATE TABLE IF NOT EXISTS retired_profiles(id INTEGER PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS push_origin(id INTEGER PRIMARY KEY);`)
   const api = Fastify({ routerOptions: { ignoreTrailingSlash: true } })
-  const { socialRoutes, connectSocket, kick, restrictApps } = factory({ db: data, dir })
+  const { socialRoutes, connectSocket, kick, restrictApps, deliverRoom } = factory({ db: data, dir })
   data.exec('INSERT INTO push_origin SELECT COALESCE(MAX(id),0) FROM messages HAVING NOT EXISTS(SELECT 1 FROM push_origin)')
   // Réserver la plage basse aux identifiants historiques et aux salons métier.
   data
@@ -68,7 +71,7 @@ function room(channel: string) {
     .run()
   data.prepare("UPDATE sqlite_sequence SET seq=max(seq,999999999) WHERE name='conversations'").run()
   api.register(socialRoutes)
-  const r = { api, data, connectSocket, kick, restrictApps }
+  const r = { api, data, connectSocket, kick, restrictApps, deliverRoom }
   rooms.set(channel, r)
   return r
 }
@@ -171,6 +174,31 @@ function uploads(app: FastifyInstance) {
 }
 export async function serviceSocial(app: FastifyInstance) {
   uploads(app)
+  // L’application propriétaire connaît les membres de ses salons privés. Le
+  // destinataire est obligatoirement le profil authentifié du canal.
+  app.post('/social/room', { bodyLimit: 256 * 1024 }, async (req, reply) => {
+    const actor = serviceIdentity(req)
+    if (!actor || !links().some(l => l.channel === actor.channel && l.owner === actor.app))
+      return reply.code(403).send({ error: 'forbidden' })
+    const parsed = z.object({
+      kind: z.enum(['support', 'party']),
+      chatId: z.string().regex(/^[1-9][0-9]{0,8}$/),
+      event: z.object({
+        type: z.enum(['chat.message','chat.read','chat.updated','chat.typing','chat.reaction','chat.edited','support.message']),
+        chatId: z.string(),
+      }).passthrough().optional(),
+    }).strict().safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid' })
+    const { chatId, event, kind } = parsed.data
+    if (actor.r.data.prepare('SELECT 1 FROM conversations WHERE id=?').get(Number(chatId)))
+      return reply.code(409).send({ error: 'reserved' })
+    if (event) {
+      if (event.chatId !== chatId || (event.type === 'support.message' && kind !== 'support'))
+        return reply.code(400).send({ error: 'invalid' })
+      actor.r.deliverRoom(actor.app, actor.profile, event)
+    }
+    return { ok: true }
+  })
   // Réservé au service qui fournit les profils, pour son fil et ses recommandations.
   app.route({
     method: ['GET', 'POST'],
@@ -331,6 +359,37 @@ export function socialRoutes(
     })()
     rooms.get(channel)?.restrictApps(apps)
     return { ok: true }
+  })
+  // Passerelle serveur du client confidentiel ORGANIZE. Le canal est résolu ici,
+  // jamais fourni par le navigateur. Aucun droit de gestion de comptes ni de création de profil.
+  app.register(async (bridge) => {
+    uploads(bridge)
+    bridge.route({
+      method: ['GET','POST','PATCH','DELETE','PUT'],
+      url: '/federation/organize/*',
+      bodyLimit: 80 * 1024 * 1024,
+      handler: async (req,reply) => {
+        const deny = () => reply.code(403).send({ message: 'Discussion inaccessible' })
+        const auth = req.headers.authorization
+        if (!auth?.startsWith('Basic ')) return deny()
+        const raw = Buffer.from(auth.slice(6),'base64').toString()
+        if (!raw.startsWith('organize:') || raw.length <= 9) return deny()
+        const row = db.prepare("SELECT clientSecret FROM oauthClient WHERE clientId='organize' AND NOT COALESCE(disabled,0)").get() as {clientSecret?:string} | undefined
+        // Format du stockage OAuth Provider de Better Auth, SHA-256 en base64url.
+        const digest = Buffer.from(createHash('sha256').update(raw.slice(9)).digest('base64url'))
+        const expected = Buffer.from(row?.clientSecret || '')
+        if (expected.length !== digest.length || !timingSafeEqual(expected,digest)) return deny()
+        const user = Number(req.headers['x-connect-user'])
+        const link = links().find(l => l.client==='organize')
+        if (!Number.isSafeInteger(user) || user <= 0 || !link || !authorized(user,'organize',link.channel)) return deny()
+        const route = (req.params as {'*':string})['*']
+        const list = profiles(link.channel,user) as {id:number}[]
+        if (route === 'profiles' && req.method==='GET') return {owner:link.owner, profiles:list}
+        const profile = Number(req.headers['x-connect-profile'])
+        if (!list.some(p=>p.id===profile)) return deny()
+        return relay(req,reply,room(link.channel),profile)
+      },
+    })
   })
   app.get('/me/social', { preHandler: full }, async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store')

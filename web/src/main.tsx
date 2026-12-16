@@ -1,8 +1,8 @@
-import { SocialPage, ChannelsPage } from "@/pages/Social"
+import { ChannelsPage } from "@/pages/Social"
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, RouterProvider } from 'react-router'
+import { createBrowserRouter, RouterProvider, redirect } from 'react-router'
 import { Shell } from '@/components/Shell'
 import { ActivityPage, AppsPage, DevicesPage, InvitesPage, OverviewPage, SecurityPage } from '@/pages/Account'
 import { AdminActivityPage, AdminGroupPage, AdminGroupsPage, AdminRequestsPage, InvitePage } from '@/pages/Access'
@@ -32,7 +32,7 @@ const router = createBrowserRouter([
       { path: '/appareils', element: <DevicesPage /> },
       { path: '/apps', element: <AppsPage /> },
       { path: '/activite', element: <ActivityPage /> },
-      { path: "/social", element: <SocialPage /> },
+      { path: "/social", loader: ({ request }) => redirect(new URL(request.url).searchParams.get("app") === "organize" ? "https://organize.inferi.fr/messages" : "/") },
       { path: "/admin/canaux", element: <ChannelsPage /> },
       { path: '/invitations', element: <InvitesPage /> },
       { path: '/admin', element: <AdminOverviewPage /> },
