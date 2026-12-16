@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 rev=$(git rev-parse --short=12 HEAD)
 
 echo "construction de connect:$rev sur $HOST"
-git archive --format=tar HEAD | ssh "$HOST" REV="$rev" sh -c '
+git archive --format=tar HEAD | ssh "$HOST" "export REV=$rev;" '
   set -eu; d=$(mktemp -d); tar -C "$d" -xf -
   sudo docker build -q --build-arg BUILD_REVISION="$REV" -t "connect:$REV" "$d" >/dev/null; rm -rf "$d"'
 
