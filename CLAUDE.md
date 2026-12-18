@@ -24,6 +24,12 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 - Identité visuelle = celle de DISTRACT (noir `#0A0A0A`, blanc, rouge `#E52222`, Doto / Space Mono / Inter, trame de
   points, surfaces plates à trait fin, pilule blanche active). Logo : `brand/make.py` (`npm run brand`).
 
+- **Socle de la suite** (`socle/`) : tronc commun de toutes les apps branchées sur CONNECT. (jetons, polices, thème,
+  composants, lanceur, messagerie, Slint). Il se modifie **ici seulement**, puis se recopie dans chaque app
+  (`node socle/sync.mjs ../<APP> [--slint]`) ; une app ne touche jamais sa copie (`check.mjs`). Guide : `socle/GUIDE.md`.
+  Le site de CONNECT. l'importe aussi (`web/src/index.css`). Vérifier : `npx tsc -p socle/tsconfig.json`.
+- Fédération sociale : `GET /api/federation/<app>/apps` liste les apps activées pour le compte (lanceur des apps).
+
 ## Infra
 
 - Conteneur `connect` sur la VM **apps** 192.168.1.200 (`ssh inferi@192.168.1.200`, sudo), stack `infra-inferi/stacks/apps/connect`

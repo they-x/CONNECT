@@ -383,6 +383,21 @@ export function socialRoutes(
         const link = links().find(l => l.client==='organize')
         if (!Number.isSafeInteger(user) || user <= 0 || !link || !authorized(user,'organize',link.channel)) return deny()
         const route = (req.params as {'*':string})['*']
+        // Suite : les apps que ce compte peut ouvrir (lanceur, liens entre apps) ; « social » = même canal de messages
+        if (route === 'apps' && req.method === 'GET') {
+          reply.header('Cache-Control', 'private, no-store')
+          const shared = new Set(links().filter((l) => l.channel === link.channel).map((l) => l.client))
+          const apps = (db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE NOT COALESCE(disabled,0) ORDER BY name').all() as { clientId: string; name: string | null; icon: string | null; uri: string | null }[])
+            .filter((c) => accessOf(user, c.clientId).allowed)
+            .map((c) => ({
+              id: c.clientId,
+              name: c.name ?? c.clientId,
+              uri: c.uri && /^https:\/\//.test(c.uri) ? c.uri : null,
+              icon: c.icon && /^https:\/\//.test(c.icon) ? c.icon : null,
+              social: shared.has(c.clientId),
+            }))
+          return { apps: [{ id: 'connect', name: 'CONNECT.', uri: config.publicUrl, icon: null, social: false }, ...apps] }
+        }
         const list = profiles(link.channel,user) as {id:number}[]
         if (route === 'profiles' && req.method==='GET') return {owner:link.owner, profiles:list}
         const profile = Number(req.headers['x-connect-profile'])

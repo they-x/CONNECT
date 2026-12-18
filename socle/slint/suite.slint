@@ -1,0 +1,62 @@
+// Socle de la suite inferi.fr pour les apps de bureau Slint : mêmes valeurs que socle/web/tokens.css.
+// Le thème de chaque app reprend ces couleurs et n'ajoute que les siennes (blocs, bases…).
+// Les symboles des apps (brand/*.svg) sont copiés à côté par sync.mjs --slint, depuis socle/web/brand.
+export global Suite {
+    out property <color> bg: #000000;
+    out property <color> raised: #111111;
+    out property <color> sunk: #0a0a0a;
+    out property <color> pill: #1c1c1c;
+    out property <color> text: #ffffff;
+    out property <color> muted: #ffffff9e;
+    out property <color> faint: #ffffff6b;
+    out property <color> accent: #e52222;
+    out property <color> accent-ink: #ffffff;
+    out property <color> accent-soft: #e5222224;
+    out property <color> accent-ring: #e5222247;
+    out property <color> glass: #111111;
+    out property <color> glass-strong: #1a1a1a;
+    out property <color> floating: #0d0d0d;
+    out property <color> nav-bg: #0b0b0b;
+    out property <color> border: #ffffff1f;
+    out property <color> border-strong: #ffffff3d;
+    out property <color> track: #ffffff29;
+    out property <color> overlay: #0a0a0ac7;
+    out property <color> scrim: #080808d1;
+    out property <color> ok: #3ccf7a;
+    out property <color> online: #4ade80;
+    out property <color> danger: #f0a3b5;
+    out property <color> danger-strong: #ff8a8a;
+    out property <color> dot: #ffffff12;
+    out property <string> display: "Doto";
+    out property <string> body: "Inter";
+    out property <string> mono: "Space Mono";
+    out property <length> radius: 10px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-small: 6px;
+    out property <length> page-top: 36px;
+
+    // Couleurs des profils (index `color` d'une personne), comme socle/web/ui.tsx
+    public pure function profile-color(i: int) -> color {
+        if Math.mod(i, 8) == 1 { return #f2b880; }
+        if Math.mod(i, 8) == 2 { return #9fb8ff; }
+        if Math.mod(i, 8) == 3 { return #f19bb4; }
+        if Math.mod(i, 8) == 4 { return #c7a4ff; }
+        if Math.mod(i, 8) == 5 { return #ffd76e; }
+        if Math.mod(i, 8) == 6 { return #7fd4e8; }
+        if Math.mod(i, 8) == 7 { return #e3a08a; }
+        return #e52222;
+    }
+
+    // Apps de la suite : symbole et accroche, comme socle/web/apps.ts (le nom et l'adresse viennent de CONNECT.)
+    public pure function app-symbol(id: string) -> image {
+        if id == "connect" { return @image-url("brand/connect.svg"); }
+        if id == "distract" { return @image-url("brand/distract.svg"); }
+        return @image-url("brand/organize.svg");
+    }
+    public pure function app-tagline(id: string) -> string {
+        if id == "connect" { return "Compte, accès et appareils"; }
+        if id == "distract" { return "Films, musique, jeux et livres"; }
+        if id == "organize" { return "Notes, documents et bases"; }
+        return "";
+    }
+}

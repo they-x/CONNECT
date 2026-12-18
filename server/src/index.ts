@@ -53,8 +53,8 @@ app.addHook('onSend', async (req, reply) => {
       [
         "default-src 'self'",
         "script-src 'self' https://hcaptcha.com https://*.hcaptcha.com",
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://hcaptcha.com https://*.hcaptcha.com",
-        "font-src 'self' https://fonts.gstatic.com",
+        "style-src 'self' 'unsafe-inline' https://hcaptcha.com https://*.hcaptcha.com",
+        "font-src 'self'",
         "img-src 'self' data: https:",
         "connect-src 'self' https://hcaptcha.com https://*.hcaptcha.com",
         'frame-src https://hcaptcha.com https://*.hcaptcha.com',

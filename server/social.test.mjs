@@ -43,6 +43,8 @@ test('deux applications liées partagent un canal, les profils et les canaux res
     "CREATE TABLE user(id INTEGER PRIMARY KEY,name TEXT,role TEXT);INSERT INTO user VALUES (1,'A','user'),(2,'B','user'),(3,'C','user');CREATE TABLE oauthClient(clientId TEXT,disabled INTEGER);INSERT INTO oauthClient VALUES ('distract',0),('organize',0),('autre',0)",
   )
   db.exec('ALTER TABLE oauthClient ADD COLUMN clientSecret TEXT')
+  db.exec('ALTER TABLE oauthClient ADD COLUMN name TEXT;ALTER TABLE oauthClient ADD COLUMN icon TEXT;ALTER TABLE oauthClient ADD COLUMN uri TEXT')
+  db.exec("UPDATE oauthClient SET name=upper(clientId), uri='https://'||clientId||'.inferi.fr'")
   db.prepare("UPDATE oauthClient SET clientSecret=? WHERE clientId='organize'").run((await import('node:crypto')).createHash('sha256').update('test').digest('base64url'))
   await app.register(websocket)
   socialRoutes(
@@ -87,6 +89,13 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   const relay = (profile, auth = 'test') => app.inject({url:'/federation/organize/chats',headers:{authorization:'Basic '+Buffer.from('organize:'+auth).toString('base64'),'x-connect-user':'1','x-connect-profile':String(profile)}})
   assert.equal((await relay(2)).statusCode,403)
   assert.equal((await relay(1,'bad')).statusCode,403)
+  // Suite : apps ouvertes au compte, celles du même canal marquées « social »
+  const suite = (user) => app.inject({url:'/federation/organize/apps',headers:{authorization:'Basic '+Buffer.from('organize:test').toString('base64'),'x-connect-user':String(user)}})
+  const apps = (await suite(1)).json().apps
+  assert.deepEqual(apps.map((x) => x.id), ['connect', 'autre', 'distract', 'organize'])
+  assert.deepEqual(apps.map((x) => x.social), [false, false, true, true])
+  assert.equal(apps[2].uri, 'https://distract.inferi.fr')
+  assert.equal((await suite(4)).statusCode, 403)
   const shared = (await app.inject({ url: '/me/social?app=organize', headers: { test: 2 } })).json()
   assert.equal(shared[0].owner, 'distract')
   const chat = await call(2, 'chats', { members: ['1'] })
