@@ -11,14 +11,14 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 - Une branche par sujet, PR vers `master` ; c'est le propriétaire du dépôt qui fusionne (ne jamais fusionner ni activer
   l'auto-merge).
 - **Déployer** : autorisé quand c'est la suite logique d'un travail demandé, avec `./deploy/deploy.sh` (image construite
-  sur apps, retour arrière si `/api/health` échoue) ; vérifier les journaux après et reporter le tag d'image dans
-  `infra-inferi/stacks/apps/connect/compose.yaml`.
-- **Secrets** : jamais dans le dépôt, le front ou le chat. Ils vivent dans `/srv/stacks/connect/connect.env` sur apps
+  sur le CT 212, retour arrière si `/api/health` échoue) ; vérifier les journaux après et reporter le tag d'image dans
+  `infra-inferi/stacks/connect/connect/compose.yaml`.
+- **Secrets** : jamais dans le dépôt, le front ou le chat. Ils vivent dans `/srv/stacks/connect/connect.env` sur le CT 212
   (chiffrés avec SOPS dans `infra-inferi`) ; Claude
   peut le lire pour vérifier une configuration sans afficher les valeurs.
 - Ne jamais se connecter ni créer de compte avec des mots de passe fournis par l'utilisateur. Le premier admin est créé
   par le propriétaire (`connect-cli create-user … --admin`).
-- En production sur **https://connect.inferi.fr** depuis le 2026-11-26 (Traefik sur apps) avec
+- En production sur **https://connect.inferi.fr** depuis le 2026-11-26 (Zoraxy, CT 210, depuis le 2026-12-18) avec
   les comptes repris de DISTRACT : toute mise en service touche de vrais comptes. Domaine, Freebox et Cloudflare = le
   propriétaire.
 - Identité visuelle = celle de DISTRACT (noir `#0A0A0A`, blanc, rouge `#E52222`, Doto / Space Mono / Inter, trame de
@@ -32,11 +32,11 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 
 ## Infra
 
-- Conteneur `connect` sur la VM **apps** 192.168.1.200 (`ssh inferi@192.168.1.200`, sudo), stack `infra-inferi/stacks/apps/connect`
-  (Komodo). Image `connect:<révision>` (Dockerfile), utilisateur node (uid 1000), port 3100 sur le réseau Docker `proxy`
-  seulement. Base `/srv/connect/data/connect.db` (SQLite WAL, `/data` dans le conteneur), copie 04:20 dans
+- Conteneur `connect` sur le **CT 212 `connect`** (pve4, 192.168.1.212, `ssh root@192.168.1.212`), stack
+  `infra-inferi/stacks/connect/connect` (Komodo), depuis le 2026-12-18 (avant : VM apps). Image `connect:<révision>`
+  (Dockerfile), utilisateur node (uid 1000), port 3100 publié sur 192.168.1.212, ouvert au seul Zoraxy (192.168.1.210). Base `/srv/connect/data/connect.db` (SQLite WAL, `/data` dans le conteneur), copie 04:20 dans
   `/srv/connect/backups` (conteneur `connect-backup`, 14 gardées).
-- CLI : `connect-cli …` sur apps (= `sudo docker exec -it connect node server/dist/index.js …`).
+- CLI : `connect-cli …` sur le CT 212 (= `docker exec -it connect node server/dist/index.js …`).
 - Lire la base : `sudo docker exec connect node -e 'const D=require("better-sqlite3"); …'` (`{readonly:true}`).
 
 ## Vérifier
@@ -45,10 +45,10 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 npm run check && npm run build
 ```
 
-Tests de bout en bout (scripts de session, hors dépôt) : conteneur jetable sur apps, même image
+Tests de bout en bout (scripts de session, hors dépôt) : conteneur jetable sur le CT 212, même image
 (`docker run --rm --name connect-test -p 127.0.0.1:3101:3100 -v <dossier vide>:/data`, `CONNECT_URL=http://localhost:3101`,
 `AUTH_SECRET` jetable, `ALLOW_HTTP_REDIRECT_HOSTS=127.0.0.1`), admin de test créé par le CLI dans cette base, tunnel
-`ssh -N -L 3101:127.0.0.1:3101 inferi@192.168.1.200`. Interface : puppeteer-core +
+`ssh -N -L 3101:127.0.0.1:3101 root@192.168.1.212`. Interface : puppeteer-core +
 chrome-headless-shell, authentificateur WebAuthn virtuel par CDP. Tout arrêter et supprimer à la fin. Ne jamais lancer ces tests sur la base de prod.
 
 Tests croisés avec DISTRACT (instances :3101 / :3198, copies des bases) : voir le `CLAUDE.md` de DISTRACT
@@ -60,8 +60,8 @@ Contrôle de la prod sans compte : `/api/health`, découverte, widget hCaptcha, 
 ## Pièges
 
 - Émetteur = `<CONNECT_URL>/api/auth` : changer `CONNECT_URL` invalide les jetons émis et les passkeys.
-- `TRUST_PROXY` (fixé par la stack) = réseau Docker `proxy` de Traefik (`172.19.0.0/16`) ; sans le bon proxy, les IP clientes deviennent fausses (limites de débit).
-- Événements vers les apps : source 192.168.1.200 (`CONNECT_EVENTS_FROM` côté DISTRACT).
+- `TRUST_PROXY` (fixé par la stack) = Zoraxy (`192.168.1.210`) ; sans le bon proxy, les IP clientes deviennent fausses (limites de débit).
+- Événements vers les apps : source 192.168.1.212 (`CONNECT_EVENTS_FROM` côté DISTRACT).
 - Env : écrire les valeurs sans les afficher (fusion par script, sauvegarde `.avant-…`) ; le fichier reste `root:connect` 640.
 - Client OIDC *web* : retour https obligatoire ; http seulement pour les hôtes de `ALLOW_HTTP_REDIRECT_HOSTS` (essais).
 - Une app à secret s'identifie dans `Authorization`, pas dans le corps : dans un hook de `/oauth2/token`, lire l'app sur

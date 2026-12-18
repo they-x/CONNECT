@@ -3,9 +3,11 @@
 Identité et connexion unique (SSO) des apps inferi.fr : un compte, une connexion, et un fournisseur **OpenID Connect**
 pour DISTRACT et les apps à venir. Service à part de DISTRACT (sa propre machine, sa propre base, ses propres secrets).
 
-- Machine : conteneur `connect` sur la VM **apps** 192.168.1.200 (`ssh inferi@192.168.1.200`, clé), depuis le 2026-12-12.
-  Stack Docker décrite dans le dépôt `infra-inferi` (`stacks/apps/connect`), pilotée par Komodo.
-- En production : **https://connect.inferi.fr** (Traefik sur apps). Le port 3100 n'est pas publié : seul Traefik y accède.
+- Machine : conteneur `connect` sur le **CT 212 `connect`** (pve4, 192.168.1.212, `ssh root@192.168.1.212`, clé), depuis le
+  2026-12-18 (VM apps du 2026-12-12 au 2026-12-18). Stack Docker décrite dans le dépôt `infra-inferi`
+  (`stacks/connect/connect`), pilotée par Komodo.
+- En production : **https://connect.inferi.fr** (Zoraxy, CT 210). Le port 3100 est publié sur 192.168.1.212, ouvert au seul
+  Zoraxy (192.168.1.210) par le pare-feu Proxmox du CT.
 - Émetteur OIDC : `<CONNECT_URL>/api/auth` ; découverte aussi à la racine (`/.well-known/openid-configuration`).
 
 ## Ce que fait CONNECT.
@@ -80,9 +82,9 @@ d'accès, invitations, activité des apps, journal complet (connexions, échecs,
 | `web/` | React 19 + Vite 8 + Tailwind 4 + TanStack Query, identité visuelle de DISTRACT (Doto, Space Mono, Inter, trame de points, `#E52222`) |
 | `brand/make.py` | Génère le logo (deux anneaux de points, 13 points rouges sur 50) et les icônes de `web/public` |
 | `Dockerfile` | Image de production (node 22.23 bookworm-slim, données dans `/data`, santé sur `/api/health`) |
-| `deploy/` | `deploy.sh` (construction de l'image sur apps et mise en service), `connect.env.example` |
+| `deploy/` | `deploy.sh` (construction de l'image sur le CT 212 et mise en service), `connect.env.example` |
 
-Données : `/srv/connect/data/connect.db` sur apps (SQLite WAL, monté en `/data`), copie chaque nuit à 04:20 dans
+Données : `/srv/connect/data/connect.db` sur le CT 212 (SQLite WAL, monté en `/data`), copie chaque nuit à 04:20 dans
 `/srv/connect/backups` (14 gardées, conteneur `connect-backup`), puis restic vers la Storage Box et PBS de la VM.
 Configuration : `/srv/stacks/connect/connect.env` (secrets ; chiffrée avec SOPS dans `infra-inferi`, jamais ici ;
 toutes les variables sont documentées dans `deploy/connect.env.example`). Images : `connect:<révision>`, 3 gardées.
@@ -99,15 +101,15 @@ npm run brand            # régénère le logo et les icônes
 npm run dev:server
 npm run dev:web
 
-# Mise en service : image construite sur apps depuis le commit courant, retour arrière si la santé échoue.
-# Reporter ensuite le tag affiché dans infra-inferi/stacks/apps/connect/compose.yaml.
-./deploy/deploy.sh                    # cible par défaut inferi@192.168.1.200
+# Mise en service : image construite sur le CT 212 depuis le commit courant, retour arrière si la santé échoue.
+# Reporter ensuite le tag affiché dans infra-inferi/stacks/connect/connect/compose.yaml.
+./deploy/deploy.sh                    # cible par défaut root@192.168.1.212
 
 # Journaux (ou Komodo › Stacks › connect)
-ssh inferi@192.168.1.200 sudo docker logs -f connect
+ssh root@192.168.1.212 docker logs -f connect
 ```
 
-Administration en ligne de commande, sur apps (`connect-cli` = `docker exec -it connect node server/dist/index.js`) :
+Administration en ligne de commande, sur le CT 212 (`connect-cli` = `docker exec -it connect node server/dist/index.js`) :
 
 ```bash
 connect-cli create-user <email> <nom> [--admin]      # mot de passe demandé au clavier
@@ -153,14 +155,13 @@ jointe par un tunnel SSH ; elles ne sont pas dans le dépôt (scripts de session
 
 ## Production (depuis le 2026-11-26)
 
-- **https://connect.inferi.fr** : Cloudflare → Freebox → Traefik (VM apps) → conteneur
-  `connect:3100`.
-- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=172.19.0.0/16`
-  (réseau Docker `proxy` de Traefik ; fixé par la stack),
+- **https://connect.inferi.fr** : Cloudflare → Freebox → Zoraxy (CT 210) → `192.168.1.212:3100` (conteneur `connect`).
+- Env : `CONNECT_URL=https://connect.inferi.fr` (cookies `Secure`), `TRUST_PROXY=192.168.1.210`
+  (Zoraxy ; fixé par la stack),
   `ALLOW_HTTP_REDIRECT_HOSTS` vide. hCaptcha, Discord, Google et SMTP reprennent les identifiants de DISTRACT
   (expéditeur affiché « CONNECT. ») ; état avant la mise en prod gardé dans `/etc/connect/connect.env.avant-prod`.
-- Événements vers les apps : ils partent de 192.168.1.200 (la VM apps). DISTRACT les accepte via
-  `CONNECT_EVENTS_FROM=192.168.1.200` ; toute nouvelle app à webhook doit accepter cette adresse.
+- Événements vers les apps : ils partent de 192.168.1.212 (le CT 212). DISTRACT les accepte via
+  `CONNECT_EVENTS_FROM=192.168.1.212` ; toute nouvelle app à webhook doit accepter cette adresse.
 - Ancienne machine (CT 107, 192.168.1.25, service systemd) arrêtée le 2026-12-12, gardée une semaine pour retour arrière.
 - Adresses de retour à déclarer chez les fournisseurs : `https://connect.inferi.fr/api/auth/callback/google` et
   `…/callback/discord` ; domaine `connect.inferi.fr` autorisé dans hCaptcha.
@@ -178,7 +179,7 @@ L'import se relance sans risque (`connect-cli import-distract`) : il ajoute les 
 liaisons manquantes, sans toucher aux comptes déjà là. Tant que DISTRACT gère encore ses propres connexions, un mot de
 passe changé dans DISTRACT ne suit pas. Copie de la base : `better-sqlite3 .backup()` sur le serveur de DISTRACT
 (`ssh root@192.168.1.4`, `/usr/local/bin/node`), envoyée avec `/var/lib/distract/auth.secret` (pour la 2FA) dans
-`/srv/connect/data/import/` sur apps (0700, uid 1000 : c'est le `/data` du conteneur), puis
+`/srv/connect/data/import/` sur le CT 212 (0700, uid 1000 : c'est le `/data` du conteneur), puis
 `connect-cli import-distract /data/import/distract.db --secret-file /data/import/auth.secret` ; supprimer le dossier
 après l'import. (Avant le 2026-12-12 : `/var/lib/connect/import` sur l'ancien CT 107.)
 

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Construit l'image de CONNECT. sur la VM apps, la met en service et revient en arrière si /api/health échoue.
-#   ./deploy/deploy.sh [inferi@192.168.1.200]
-# La stack (compose.yaml, connect.env, sauvegarde) vit dans le dépôt infra-inferi : stacks/apps/connect,
-# copiée sur la VM dans /srv/stacks/connect. Penser à reporter le nouveau tag d'image dans ce dépôt.
+# Construit l'image de CONNECT. sur son CT (212, pve4), la met en service et revient en arrière si /api/health échoue.
+#   ./deploy/deploy.sh [root@192.168.1.212]
+# La stack (compose.yaml, connect.env, sauvegarde) vit dans le dépôt infra-inferi : stacks/connect/connect,
+# copiée sur le CT dans /srv/stacks/connect. Penser à reporter le nouveau tag d'image dans ce dépôt.
 set -eu
 
-HOST="${1:-${CONNECT_HOST:-inferi@192.168.1.200}}"
+HOST="${1:-${CONNECT_HOST:-root@192.168.1.212}}"
 cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain)" ] || { echo "arbre de travail modifié : committer d'abord" >&2; exit 1; }
 rev=$(git rev-parse --short=12 HEAD)
@@ -39,4 +39,4 @@ sudo docker exec connect node -e "fetch('http://127.0.0.1:3100/api/health').then
 # On garde les 3 dernières images
 sudo docker images connect --format '{{.Tag}}' | grep -v -x -e "$REV" -e "$prev" | tail -n +2 | sed 's/^/connect:/' | xargs -r sudo docker rmi >/dev/null 2>&1 || true
 EOF2
-echo "CONNECT. $rev en service sur $HOST : reporter « image: connect:$rev » dans infra-inferi/stacks/apps/connect/compose.yaml"
+echo "CONNECT. $rev en service sur $HOST : reporter « image: connect:$rev » dans infra-inferi/stacks/connect/connect/compose.yaml"
