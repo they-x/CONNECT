@@ -10,7 +10,7 @@ import type { WebSocket } from 'ws'
 import { z } from 'zod'
 import { db } from './db'
 import { config } from './config'
-import { accessOf } from './access'
+import { accessOf, ONE_PER_APP } from './access'
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS social_channels (key TEXT PRIMARY KEY, owner TEXT NOT NULL);
@@ -84,7 +84,7 @@ function links() {
     .all() as { client: string; channel: string; owner: string }[]
 }
 function clients() {
-  return (db.prepare('SELECT clientId FROM oauthClient WHERE NOT COALESCE(disabled,0)').all() as { clientId: string }[]).map(
+  return (db.prepare(`SELECT clientId FROM oauthClient WHERE NOT COALESCE(disabled,0) AND ${ONE_PER_APP}`).all() as { clientId: string }[]).map(
     (row) => row.clientId,
   )
 }
@@ -388,7 +388,7 @@ export function socialRoutes(
         if (route === 'apps' && req.method === 'GET') {
           reply.header('Cache-Control', 'private, no-store')
           const shared = new Set(links().filter((l) => l.channel === link?.channel).map((l) => l.client))
-          const apps = (db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE NOT COALESCE(disabled,0) ORDER BY name').all() as { clientId: string; name: string | null; icon: string | null; uri: string | null }[])
+          const apps = (db.prepare(`SELECT clientId, name, icon, uri FROM oauthClient WHERE NOT COALESCE(disabled,0) AND ${ONE_PER_APP} ORDER BY name`).all() as { clientId: string; name: string | null; icon: string | null; uri: string | null }[])
             .filter((c) => accessOf(user, c.clientId).allowed)
             .map((c) => ({
               id: c.clientId,

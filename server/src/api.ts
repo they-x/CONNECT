@@ -26,6 +26,9 @@ import {
   pendingRequestOf,
   pendingRequests,
   policyOf,
+  appOf,
+  ONE_PER_APP,
+  partsOf,
   removeMember,
   requestAccess,
   requestById,
@@ -94,7 +97,7 @@ interface ClientInfo {
   icon: string | null
   uri: string | null
 }
-const clientInfo = (clientId: string) => db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE clientId = ?').get(clientId) as ClientInfo | undefined
+const clientInfo = (clientId: string) => db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE clientId = ?').get(appOf(clientId)) as ClientInfo | undefined
 const clientName = (clientId: string) => clientInfo(clientId)?.name ?? clientId
 
 /** Seules les images https (ou les chemins du site) sont affichées : pas de « pixel espion » en http */
@@ -231,7 +234,7 @@ export async function apiRoutes(app: FastifyInstance) {
   // Invitations
   /** Apps auxquelles ce compte peut inviter (avec le quota de chacune) et ses invitations */
   const inviteApps = (userId: number) =>
-    (db.prepare('SELECT clientId, name FROM oauthClient WHERE disabled IS NULL OR disabled = 0 ORDER BY name').all() as { clientId: string; name: string | null }[])
+    (db.prepare(`SELECT clientId, name FROM oauthClient WHERE COALESCE(disabled, 0) = 0 AND ${ONE_PER_APP} ORDER BY name`).all() as { clientId: string; name: string | null }[])
       .map((c) => ({ ...inviteRight(userId, c.clientId), name: c.name ?? c.clientId }))
       .filter((r) => r.allowed)
   app.get('/me/invites', { preHandler: requireUser }, async (req) => ({
@@ -289,7 +292,7 @@ export async function apiRoutes(app: FastifyInstance) {
   app.get('/me/access', { preHandler: requireUser }, async (req) => {
     const id = uid(req)
     const seen = new Map(lastSeenOf(id).map((r) => [r.clientId, r.at]))
-    return (db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE disabled IS NULL OR disabled = 0 ORDER BY name').all() as ClientInfo[])
+    return (db.prepare(`SELECT clientId, name, icon, uri FROM oauthClient WHERE COALESCE(disabled, 0) = 0 AND ${ONE_PER_APP} ORDER BY name`).all() as ClientInfo[])
       .map((c) => {
         const a = accessOf(id, c.clientId)
         const mode = policyOf(c.clientId).mode
@@ -380,7 +383,7 @@ export async function apiRoutes(app: FastifyInstance) {
       twoFactor: one('SELECT COUNT(*) AS n FROM "user" WHERE twoFactorEnabled = 1'),
       passkeys: one('SELECT COUNT(DISTINCT userId) AS n FROM passkey'),
       sessions: one('SELECT COUNT(*) AS n FROM session WHERE expiresAt > ?', now),
-      clients: one('SELECT COUNT(*) AS n FROM oauthClient'),
+      clients: one(`SELECT COUNT(*) AS n FROM oauthClient WHERE ${ONE_PER_APP}`),
       devices: one('SELECT COUNT(DISTINCT clientId || authorizationCodeId || userId) AS n FROM oauthRefreshToken WHERE revoked IS NULL AND expiresAt > ?', now),
       signIns24h: one(`SELECT COUNT(*) AS n FROM audit WHERE kind = 'sign_in' AND at > ?`, day),
       failures24h: one(`SELECT COUNT(*) AS n FROM audit WHERE kind = 'sign_in_failed' AND at > ?`, day),
@@ -428,7 +431,7 @@ export async function apiRoutes(app: FastifyInstance) {
       devices,
       activity: auditAll({ userId: id, limit: 60 }),
       invites: listInvites(id),
-      access: (db.prepare('SELECT clientId, name FROM oauthClient ORDER BY name').all() as { clientId: string; name: string | null }[]).map((c) => ({
+      access: (db.prepare(`SELECT clientId, name FROM oauthClient WHERE ${ONE_PER_APP} ORDER BY name`).all() as { clientId: string; name: string | null }[]).map((c) => ({
         clientId: c.clientId,
         name: c.name ?? c.clientId,
         access: accessOf(id, c.clientId),
@@ -495,12 +498,14 @@ export async function apiRoutes(app: FastifyInstance) {
     requirePKCE: c.requirePKCE == null ? true : !!c.requirePKCE,
     applicationType: c.applicationType,
     createdAt: c.createdAt,
+    // Autres inscriptions de la même app (app de bureau, par exemple)
+    parts: partsOf(String(c.clientId)).map((id) => ({ clientId: id, name: (db.prepare('SELECT name FROM oauthClient WHERE clientId = ?').get(id) as { name: string | null } | undefined)?.name ?? id })),
     policy: policyOf(String(c.clientId)),
     users: (db.prepare('SELECT COUNT(*) AS n FROM app_grants WHERE client_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)').get(c.clientId, Date.now()) as { n: number }).n,
     requests: requestsOfClient(String(c.clientId)).length,
   })
 
-  app.get('/admin/clients', { preHandler: requireAdmin }, async () => (db.prepare(`SELECT ${CLIENT_COLS} FROM oauthClient ORDER BY createdAt`).all() as Record<string, unknown>[]).map(viewClient))
+  app.get('/admin/clients', { preHandler: requireAdmin }, async () => (db.prepare(`SELECT ${CLIENT_COLS} FROM oauthClient WHERE ${ONE_PER_APP} ORDER BY createdAt`).all() as Record<string, unknown>[]).map(viewClient))
   app.get('/admin/clients/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const c = db.prepare(`SELECT ${CLIENT_COLS} FROM oauthClient WHERE clientId = ?`).get((req.params as { id: string }).id) as Record<string, unknown> | undefined
     if (!c) return reply.code(404).send({ error: 'not_found' })
@@ -588,7 +593,8 @@ export async function apiRoutes(app: FastifyInstance) {
       if (b.backchannelLogoutUri === '') db.prepare('UPDATE oauthClient SET backchannelLogoutUri = NULL WHERE clientId = ?').run(id)
       if (b.postLogoutRedirectUris && !b.postLogoutRedirectUris.length) db.prepare('UPDATE oauthClient SET postLogoutRedirectUris = NULL WHERE clientId = ?').run(id)
       // App désactivée : plus aucun jeton valable
-      if (b.disabled) for (const t of ['oauthAccessToken', 'oauthRefreshToken']) db.prepare(`DELETE FROM ${t} WHERE clientId = ?`).run(id)
+      if (b.disabled != null) for (const part of partsOf(id)) db.prepare('UPDATE oauthClient SET disabled = ? WHERE clientId = ?').run(b.disabled ? 1 : 0, part)
+      if (b.disabled) for (const c of [id, ...partsOf(id)]) for (const t of ['oauthAccessToken', 'oauthRefreshToken']) db.prepare(`DELETE FROM ${t} WHERE clientId = ?`).run(c)
       audit('admin_client_updated', { userId: uid(req), ...where(req), detail: { clientId: id } })
       return { ok: true }
     } catch (e) {
@@ -609,16 +615,19 @@ export async function apiRoutes(app: FastifyInstance) {
 
   app.delete('/admin/clients/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const id = (req.params as { id: string }).id
-    try {
-      await auth.api.deleteOAuthClient({ headers: headersOf(req), body: { client_id: id } })
-    } catch (e) {
-      return apiError(reply, e)
+    // Les inscriptions rattachées partent avec l'app
+    for (const c of [...partsOf(id), id]) {
+      try {
+        await auth.api.deleteOAuthClient({ headers: headersOf(req), body: { client_id: c } })
+      } catch (e) {
+        return apiError(reply, e)
+      }
+      db.transaction(() => {
+        for (const t of ['oauthAccessToken', 'oauthRefreshToken', 'oauthConsent']) db.prepare(`DELETE FROM ${t} WHERE clientId = ?`).run(c)
+        db.prepare('DELETE FROM app_devices WHERE client_id = ?').run(c)
+      })()
+      deleteClientAccess(c)
     }
-    db.transaction(() => {
-      for (const t of ['oauthAccessToken', 'oauthRefreshToken', 'oauthConsent']) db.prepare(`DELETE FROM ${t} WHERE clientId = ?`).run(id)
-      db.prepare('DELETE FROM app_devices WHERE client_id = ?').run(id)
-    })()
-    deleteClientAccess(id)
     audit('admin_client_deleted', { userId: uid(req), ...where(req), detail: { clientId: id } })
     return { ok: true }
   })

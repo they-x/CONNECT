@@ -438,6 +438,7 @@ interface Client {
   backchannelLogoutUri: string | null
   tokenEndpointAuthMethod: string
   public: boolean
+  parts: { clientId: string; name: string }[]
   grantTypes: string[]
   scopes: string[]
   applicationType: string | null
@@ -477,6 +478,7 @@ export function AdminClientsPage() {
               </div>
               <div className="flex flex-wrap justify-end gap-1.5 max-md:hidden">
                 <Pill>{kindOf(c)}</Pill>
+                {c.parts.length > 0 && <Pill>{`+ ${c.parts.length} app${c.parts.length > 1 ? 's' : ''} native${c.parts.length > 1 ? 's' : ''}`}</Pill>}
                 <Pill tone={c.policy.mode === 'open' ? 'ok' : c.policy.mode === 'closed' ? 'red' : 'neutral'}>{MODE_LABEL[c.policy.mode]}</Pill>
                 {c.requests > 0 && <Pill tone="red">{c.requests} demande{c.requests > 1 ? 's' : ''}</Pill>}
                 {c.disabled && <Pill tone="red">Désactivée</Pill>}
@@ -621,6 +623,12 @@ export function AdminClientPage() {
           <CardHead label="Identifiants" title="Configuration de l’app" />
           <p className="label-section mb-2">client_id</p>
           <Copy value={cl.clientId} />
+          {cl.parts.map((p) => (
+            <div key={p.clientId}>
+              <p className="label-section mt-4 mb-2">client_id de l’app native (mêmes accès)</p>
+              <Copy value={p.clientId} />
+            </div>
+          ))}
           <p className="label-section mt-4 mb-2">Émetteur (issuer)</p>
           <Copy value={cfg.data?.issuer ?? ''} />
           <p className="mt-3 text-[13px] text-muted">

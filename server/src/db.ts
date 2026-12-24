@@ -169,6 +169,13 @@ CREATE TABLE IF NOT EXISTS app_activity (
 CREATE INDEX IF NOT EXISTS app_activity_user ON app_activity (user_id, at);
 CREATE INDEX IF NOT EXISTS app_activity_client ON app_activity (client_id, at);
 
+-- Une même app peut avoir plusieurs inscriptions OIDC (site avec secret, app de bureau sans secret) : celles listées ici
+-- font partie de l'app app_id, qui porte seule la règle, les accès et l'activité
+CREATE TABLE IF NOT EXISTS app_parts (
+  client_id  TEXT PRIMARY KEY,
+  app_id     TEXT NOT NULL
+);
+
 -- Utilisations d'une invitation à plusieurs usages
 CREATE TABLE IF NOT EXISTS invite_uses (
   invite_id  INTEGER NOT NULL,

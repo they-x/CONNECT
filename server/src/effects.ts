@@ -1,18 +1,20 @@
 // Effets d'un changement d'accès (accès accordé ou retiré, rôle dans une app, groupe, règle d'une app, fin d'un accès) :
 // une app que le compte ne peut plus utiliser perd ses jetons et ses appareils, et les apps maison reçoivent le nouvel
 // état (rôle, groupes, refus) ; celles qui l'ont perdu reçoivent l'ordre de couper leurs sessions.
-import { accessOf, expiredGrantsSince, pruneActivity } from './access'
+import { accessOf, appOf, expiredGrantsSince, ONE_PER_APP, partsOf, pruneActivity } from './access'
 import { db } from './db'
 import { dropAllTokens } from './devices'
 import { emitRevoke, emitUser } from './events'
 
-const allClients = () => (db.prepare('SELECT clientId FROM oauthClient').all() as { clientId: string }[]).map((r) => r.clientId)
+const allClients = () => (db.prepare(`SELECT clientId FROM oauthClient WHERE ${ONE_PER_APP}`).all() as { clientId: string }[]).map((r) => r.clientId)
 
 /** Après un changement d'accès d'un compte, pour une app ou pour toutes */
-export function accessChanged(userId: number, clientId?: string) {
+export function accessChanged(userId: number, client?: string) {
+  const clientId = client && appOf(client)
   for (const c of clientId ? [clientId] : allClients()) {
     if (accessOf(userId, c).allowed) continue
-    dropAllTokens(userId, c)
+    // Toutes les inscriptions de l'app : le site et l'app de bureau sont coupés ensemble
+    for (const id of [c, ...partsOf(c)]) dropAllTokens(userId, id)
     emitRevoke(userId, 'access_removed', c)
   }
   emitUser(userId, clientId)

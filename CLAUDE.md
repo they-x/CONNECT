@@ -38,6 +38,8 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
   `infra-inferi/stacks/connect/connect` (Komodo), depuis le 2026-12-18 (avant : VM apps). Image `connect:<révision>`
   (Dockerfile), utilisateur node (uid 1000), port 3100 publié sur 192.168.1.212, ouvert au seul Zoraxy (192.168.1.210). Base `/srv/connect/data/connect.db` (SQLite WAL, `/data` dans le conteneur), copie 04:20 dans
   `/srv/connect/backups` (conteneur `connect-backup`, 14 gardées).
+- **Une app = une ligne** : un site (avec secret) et son app native (sans secret) sont deux inscriptions OIDC d'une même app ;
+  `connect-cli attach-client <client_id> <app>` rattache la seconde (`app_parts`), l'app porte seule règle, accès et nom.
 - CLI : `connect-cli …` sur le CT 212 (= `docker exec -it connect node server/dist/index.js …`).
 - Lire la base : `sudo docker exec connect node -e 'const D=require("better-sqlite3"); …'` (`{readonly:true}`).
 

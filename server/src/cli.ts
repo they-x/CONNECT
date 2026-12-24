@@ -115,8 +115,19 @@ export async function runCli(): Promise<boolean> {
         const r = db.prepare('UPDATE oauthClient SET clientId = ? WHERE clientId = ?').run(to, from)
         if (!r.changes) throw new Error('App introuvable')
         db.prepare('UPDATE app_policies SET client_id = ? WHERE client_id = ?').run(to, from)
+        db.prepare('UPDATE app_parts SET client_id = ? WHERE client_id = ?').run(to, from)
+        db.prepare('UPDATE app_parts SET app_id = ? WHERE app_id = ?').run(to, from)
         ;(await import('./auth')).syncClientMetadata()
         console.log(`App renommée : ${to}`)
+        break
+      }
+      case 'attach-client': {
+        // Une seule app pour l'utilisateur : l'inscription du bureau (sans secret) rejoint celle du site
+        const [clientId, app] = args
+        if (!clientId || !app) throw new Error('Usage : attach-client <client_id> <app>')
+        ;(await import('./access')).attachClient(clientId, app)
+        ;(await import('./effects')).policyChanged(app)
+        console.log(`${clientId} fait partie de ${app}`)
         break
       }
       case 'create-client': {
