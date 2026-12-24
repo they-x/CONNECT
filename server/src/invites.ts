@@ -217,8 +217,9 @@ export function invitationReturn(apps: string[]) {
   const client = db.prepare('SELECT redirectUris FROM oauthClient WHERE clientId = ? AND NOT COALESCE(disabled, 0)').get(apps[0]) as {redirectUris: string} | undefined
   try {
     const redirects: unknown = JSON.parse(client?.redirectUris ?? '[]')
-    if (Array.isArray(redirects) && redirects.includes('https://distract.inferi.fr/api/auth/connect/callback'))
-      return 'https://distract.inferi.fr/api/auth/connect/start'
+    // Retour enregistré par l'admin pour cette instance, jamais une adresse de la requête
+    const callback = Array.isArray(redirects) && redirects.find((r) => typeof r === 'string' && /^https:\/\/[^/?#]+\/api\/auth\/connect\/callback$/.test(r))
+    if (callback) return callback.replace(/callback$/, 'start')
   } catch { /* configuration incomplète */ }
   return null
 }

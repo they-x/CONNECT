@@ -1,0 +1,94 @@
+# Suite They X. chez soi : CONNECT. (comptes) et, au choix, DISTRACT et ORGANIZE. Installation : ./install.sh (README.md)
+name: they-x
+
+services:
+  connect:
+    image: ${CONNECT_IMAGE:-ghcr.io/they-x/connect}:${CONNECT_VERSION:-latest}
+    build: ${CONNECT_SRC:-../..}
+    restart: unless-stopped
+    env_file: [secrets/connect.env]
+    environment:
+      CONNECT_URL: https://${CONNECT_DOMAIN:?CONNECT_DOMAIN manquant dans .env}
+      TRUST_PROXY: 172.30.77.2
+    volumes: [connect:/data]
+    networks:
+      suite: { ipv4_address: 172.30.77.10 }
+
+  # HTTPS automatique, et noms de domaine de la suite pour les échanges entre apps (sans repasser par la box)
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    volumes:
+      - ./secrets/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    networks:
+      suite:
+        ipv4_address: 172.30.77.2
+        aliases: ["${CONNECT_DOMAIN}", "${DISTRACT_DOMAIN:-distract.invalid}", "${ORGANIZE_DOMAIN:-organize.invalid}"]
+
+  distract:
+    image: ${DISTRACT_IMAGE:-ghcr.io/they-x/distract}:${DISTRACT_VERSION:-latest}
+    build: ${DISTRACT_SRC:-../../../DISTRACT}
+    profiles: [distract]
+    restart: unless-stopped
+    env_file: [secrets/distract.env]
+    environment:
+      PUBLIC_URL: https://${DISTRACT_DOMAIN:-distract.invalid}
+      TRUST_PROXY: 172.30.77.2
+      SECURE_COOKIES: "1"
+      ANDROID_DEVICE_LOGIN: "1"
+      CONNECT_URL: https://${CONNECT_DOMAIN}
+      CONNECT_CLIENT_ID: distract
+      CONNECT_EVENTS_FROM: 172.30.77.10
+    volumes:
+      - distract:/data
+      - pot-plugins:/pot/plugins:ro
+    networks:
+      suite: { ipv4_address: 172.30.77.20 }
+
+  # Jeton d'origine YouTube de DISTRACT (même réseau que lui : 127.0.0.1:4416) et son module yt-dlp
+  pot:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    profiles: [distract]
+    restart: unless-stopped
+    network_mode: service:distract
+    depends_on: [distract]
+  pot-plugin:
+    image: curlimages/curl:latest
+    profiles: [distract]
+    user: "0"
+    volumes: [pot-plugins:/plugins]
+    networks: [suite]
+    command: >-
+      -fsSL --retry 3 -o /plugins/bgutil-ytdlp-pot-provider.zip
+      https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/latest/download/bgutil-ytdlp-pot-provider.zip
+
+  organize:
+    image: ${ORGANIZE_IMAGE:-ghcr.io/they-x/organize}:${ORGANIZE_VERSION:-latest}
+    build: ${ORGANIZE_SRC:-../../../ORGANIZE}
+    profiles: [organize]
+    restart: unless-stopped
+    env_file: [secrets/organize.env]
+    environment:
+      PUBLIC_URL: https://${ORGANIZE_DOMAIN:-organize.invalid}
+      TRUST_PROXY: 172.30.77.2
+      SECURE_COOKIES: "1"
+      CONNECT_URL: https://${CONNECT_DOMAIN}
+      CONNECT_CLIENT_ID: organize
+      CONNECT_DEVICE_CLIENT_ID: organize-desktop
+    volumes: [organize:/data]
+    networks:
+      suite: { ipv4_address: 172.30.77.30 }
+
+networks:
+  suite:
+    ipam:
+      config: [{ subnet: 172.30.77.0/24 }]
+
+volumes:
+  connect:
+  caddy:
+  distract:
+  organize:
+  pot-plugins:

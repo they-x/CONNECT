@@ -1,4 +1,4 @@
-// Socle de la suite inferi.fr — point d'entrée des clients web (copie synchronisée par socle/sync.mjs)
+// Socle de la suite They X. — point d'entrée des clients web (copie synchronisée par socle/sync.mjs)
 export * from './apps'
 export * from './cx'
 export * from './types'

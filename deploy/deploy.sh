@@ -1,12 +1,13 @@
 #!/bin/sh
-# Construit l'image de CONNECT. sur son CT (212, pve4), la met en service et revient en arrière si /api/health échoue.
-#   ./deploy/deploy.sh [root@192.168.1.212]
+# Construit l'image de CONNECT. sur son serveur, la met en service et revient en arrière si /api/health échoue.
+#   ./deploy/deploy.sh [root@serveur]      (sans argument : CONNECT_HOST, ou deploy/local.env ignoré par git)
 # La stack (compose.yaml, connect.env, sauvegarde) vit dans le dépôt infra-inferi : stacks/connect/connect,
 # copiée sur le CT dans /srv/stacks/connect. Penser à reporter le nouveau tag d'image dans ce dépôt.
 set -eu
 
-HOST="${1:-${CONNECT_HOST:-root@192.168.1.212}}"
 cd "$(dirname "$0")/.."
+[ -f deploy/local.env ] && . deploy/local.env
+HOST="${1:-${CONNECT_HOST:?adresse du serveur : ./deploy/deploy.sh root@serveur, ou CONNECT_HOST dans deploy/local.env}}"
 [ -z "$(git status --porcelain)" ] || { echo "arbre de travail modifié : committer d'abord" >&2; exit 1; }
 rev=$(git rev-parse --short=12 HEAD)
 

@@ -9,6 +9,7 @@ import { AdminActivityPage, AdminGroupPage, AdminGroupsPage, AdminRequestsPage, 
 import { AdminAuditPage, AdminClientPage, AdminClientsPage, AdminInvitesPage, AdminOverviewPage, AdminUserPage, AdminUsersPage } from '@/pages/Admin'
 import { LoginPage } from '@/pages/Login'
 import { AccessDeniedPage, ConsentPage, DevicePage, ForgotPasswordPage, HelpPage, LinkPage, NotFound, RegisterPage, ResetPasswordPage } from '@/pages/Public'
+import { appUrl } from '../../socle/web/apps'
 import './index.css'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: 1 } } })
@@ -32,7 +33,7 @@ const router = createBrowserRouter([
       { path: '/appareils', element: <DevicesPage /> },
       { path: '/apps', element: <AppsPage /> },
       { path: '/activite', element: <ActivityPage /> },
-      { path: "/social", loader: ({ request }) => redirect(new URL(request.url).searchParams.get("app") === "organize" ? "https://organize.inferi.fr/messages" : "/") },
+      { path: "/social", loader: ({ request }) => redirect(new URL(request.url).searchParams.get("app") === "organize" ? appUrl('organize', '/messages') : "/") },
       { path: "/admin/canaux", element: <ChannelsPage /> },
       { path: '/invitations', element: <InvitesPage /> },
       { path: '/admin', element: <AdminOverviewPage /> },

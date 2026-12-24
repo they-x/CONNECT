@@ -6,6 +6,7 @@
 //   grant <email> <app> [user|admin]        (accès à une app)   ·   revoke <email> <app>
 //   policy <app> <open|invite|request|admins|closed>
 //   create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent] [--logout adresse]… [--mode open|invite|request|admins|closed]
+//                                           [--id identifiant] [--uri adresse de l’app] [--if-missing]
 //   list-clients
 //   import-distract <distract.db> [--secret-file fichier] [--client distract]  (comptes, mots de passe, liaisons, 2FA, invitations, accès ; voir README)
 import { createInterface } from 'node:readline'
@@ -123,6 +124,18 @@ export async function runCli(): Promise<boolean> {
         const logout: string[] = []
         for (let v = flag(args, '--logout'); v; v = flag(args, '--logout')) logout.push(v)
         const mode = flag(args, '--mode')
+        // Installation automatique : identifiant lisible et adresse de l'app
+        const id = flag(args, '--id')
+        const uri = flag(args, '--uri')?.replace(/\/$/, '')
+        const ifMissing = args.includes('--if-missing')
+        if (ifMissing) args.splice(args.indexOf('--if-missing'), 1)
+        if (id && !/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) throw new Error('--id : minuscules, chiffres et tirets')
+        if (uri && !/^https?:\/\//.test(uri)) throw new Error('--uri : adresse complète attendue')
+        if (id && db.prepare('SELECT 1 FROM oauthClient WHERE clientId = ?').get(id)) {
+          if (!ifMissing) throw new Error('Identifiant déjà pris')
+          console.log(`App ${id} déjà enregistrée`)
+          break
+        }
         const [name, kind, ...redirects] = args.filter((a) => a !== '--skip-consent')
         if (!name || !['web', 'public', 'device'].includes(kind) || !redirects.length) throw new Error('Usage : create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent]')
         // Better Auth exige la session d'un admin pour créer une app : session éphémère du premier admin, fermée ensuite
@@ -150,10 +163,13 @@ export async function runCli(): Promise<boolean> {
           },
         })
           .finally(() => ctx.internalAdapter.deleteSession(temp.token))) as { client_id: string; client_secret?: string }
+        const clientId = id ?? out.client_id
+        if (id) db.prepare('UPDATE oauthClient SET clientId = ? WHERE clientId = ?').run(id, out.client_id)
+        if (uri) db.prepare('UPDATE oauthClient SET uri = ? WHERE clientId = ?').run(uri, clientId)
         const { isMode, setPolicy } = await import('./access')
-        setPolicy(out.client_id, { mode: isMode(mode) ? mode : 'invite' })
+        setPolicy(clientId, { mode: isMode(mode) ? mode : 'invite' })
         ;(await import('./auth')).syncClientMetadata()
-        console.log(`client_id : ${out.client_id}`)
+        console.log(`client_id : ${clientId}`)
         if (out.client_secret) console.log(`client_secret (affiché une seule fois) : ${out.client_secret}`)
         break
       }

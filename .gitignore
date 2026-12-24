@@ -4,3 +4,8 @@ web/dist/
 *.db
 *.db-*
 .env
+
+# Réglages propres à une installation
+deploy/local.env
+deploy/compose/.env
+deploy/compose/secrets/

@@ -1,4 +1,4 @@
-/* Socle de la suite inferi.fr (CONNECT., DISTRACT, ORGANIZE.) : seule source des couleurs, mouvements et marges.
+/* Socle de la suite They X. (CONNECT., DISTRACT, ORGANIZE.) : seule source des couleurs, mouvements et marges.
    Référence : DISTRACT. Noir, blanc, rouge de la flamme #E52222. Une app ne redéfinit que sa mise en page (--nav-w…). */
 :root {
   --bg: #000000;

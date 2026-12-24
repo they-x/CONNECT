@@ -135,7 +135,7 @@ export function LoginPage() {
     <AuthCard
       sub={
         <>
-          Un seul compte pour les apps inferi.fr · <Link to="/aide" className="underline-offset-4 hover:text-text hover:underline">Aide</Link>
+          Un seul compte pour toutes tes apps · <Link to="/aide" className="underline-offset-4 hover:text-text hover:underline">Aide</Link>
         </>
       }
     >

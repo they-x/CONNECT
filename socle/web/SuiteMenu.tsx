@@ -36,7 +36,7 @@ export function SuiteMenu({ here, apps, className }: { here: AppId; apps: Active
       </button>
       {open && (
         <div role="menu" aria-label="Apps de la suite" className="glass-float absolute top-10 left-0 z-[120] w-[260px] rounded-[10px] p-1.5">
-          <p className="mono-label px-3 pt-2 pb-1.5 text-[10px] text-faint">Suite inferi.fr</p>
+          <p className="mono-label px-3 pt-2 pb-1.5 text-[10px] text-faint">Suite They X.</p>
           {list.map((a) => {
             const current = a.id === here
             return (
