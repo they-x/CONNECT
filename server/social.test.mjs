@@ -27,7 +27,7 @@ test('deux applications liées partagent un canal, les profils et les canaux res
         name: 'droits',
         setup(b) {
           b.onResolve({ filter: /^\.\/access$/ }, () => ({ path: 'access', namespace: 'mock' }))
-          b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const ONE_PER_APP='1';export const accessOf=(u)=>({allowed:u>0 && u<4})' }))
+          b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const ONE_PER_APP="1";export const accessOf=(u)=>({allowed:u>0 && u<4})' }))
         },
       },
     ],
