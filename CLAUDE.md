@@ -6,7 +6,7 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 ## Règles de travail
 
 - **Toujours répondre en français.** Commentaires de code et messages de commit en français aussi (titre, corps en liste).
-- Dépôt **séparé de DISTRACT** (`Lunaris-AC/DISTRACT`) : CONNECT. a sa machine, sa base et ses secrets. DISTRACT en sera
+- Dépôt **séparé de DISTRACT** (`they-x/DISTRACT`) : CONNECT. a sa machine, sa base et ses secrets. DISTRACT en sera
   un client OIDC comme les autres ; rien de DISTRACT n'est importé ici (copies assumées : `clientIp.ts`, `HCaptcha.tsx`).
 - Une branche par sujet, PR vers `master` ; c'est le propriétaire du dépôt qui fusionne (ne jamais fusionner ni activer
   l'auto-merge).

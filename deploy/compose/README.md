@@ -5,7 +5,7 @@ eux. Il faut une machine Linux avec [Docker](https://docs.docker.com/engine/inst
 443 ouverts. Créer trois entrées DNS vers la machine : `connect.`, `distract.` et `organize.` suivies du domaine.
 
 ```bash
-git clone https://github.com/Lunaris-AC/CONNECT.git && cd CONNECT/deploy/compose
+git clone https://github.com/they-x/CONNECT.git && cd CONNECT/deploy/compose
 ./install.sh
 ```
 
