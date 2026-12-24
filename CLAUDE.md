@@ -8,9 +8,11 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 - **Toujours répondre en français.** Commentaires de code et messages de commit en français aussi (titre, corps en liste).
 - Dépôt **séparé de DISTRACT** (`they-x/DISTRACT`) : CONNECT. a sa machine, sa base et ses secrets. DISTRACT en sera
   un client OIDC comme les autres ; rien de DISTRACT n'est importé ici (copies assumées : `clientIp.ts`, `HCaptcha.tsx`).
-- Une branche par sujet, PR vers `master` ; c'est le propriétaire du dépôt qui fusionne (ne jamais fusionner ni activer
-  l'auto-merge).
-- **Déployer** : autorisé quand c'est la suite logique d'un travail demandé, avec `./deploy/deploy.sh` (image construite
+- **Une demande va jusqu'à la production** (consigne du propriétaire, 2026-12-24, tous les dépôts they-x) : une branche par sujet,
+  PR vers `master`, puis Claude **fusionne lui-même** dès que la CI passe, met en service, vérifie et prévient quand c'est en
+  ligne. Pas d'arrêt à la PR, pas de confirmation à chaque étape. Il ne s'arrête que pour un vrai blocage ou une perte de
+  données sans retour possible.
+- **Déployer** : fin normale de chaque demande, avec `./deploy/deploy.sh` (image construite
   sur le CT 212, retour arrière si `/api/health` échoue) ; vérifier les journaux après et reporter le tag d'image dans
   `infra-inferi/stacks/connect/connect/compose.yaml`.
 - **Secrets** : jamais dans le dépôt, le front ou le chat. Ils vivent dans `/srv/stacks/connect/connect.env` sur le CT 212
