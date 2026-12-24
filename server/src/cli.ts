@@ -1,5 +1,7 @@
 // Commandes d'administration : node dist/index.js <commande> …
 //   create-user <email> <nom> [--admin]    (mot de passe demandé au clavier, ou CONNECT_PASSWORD)
+//               --no-password [--google <identifiant>] [--unverified]   (reprise d'une autre app : connexion par Google ou
+//               « mot de passe oublié » ; aucun e-mail n'est envoyé)
 //   set-password <email>                    (idem)
 //   set-role <email> <user|admin>
 //   invite [--app id]… [--admin] [--uses n] [--email adresse] [--note texte] (invitation au nom du premier admin)
@@ -46,10 +48,16 @@ export async function runCli(): Promise<boolean> {
     switch (cmd) {
       case 'create-user': {
         const isAdmin = args.includes('--admin')
-        const [email, ...name] = args.filter((a) => a !== '--admin')
-        if (!email) throw new Error('Usage : create-user <email> <nom> [--admin]')
-        const pw = await askHidden('Mot de passe : ')
-        const u = await createAccount(email, name.join(' '), pw, isAdmin ? 'admin' : 'user', true)
+        const google = flag(args, '--google') ?? null
+        const noPassword = args.includes('--no-password')
+        const verified = !args.includes('--unverified')
+        const [email, ...name] = args.filter((a) => !['--admin', '--no-password', '--unverified'].includes(a))
+        if (!email) throw new Error('Usage : create-user <email> <nom> [--admin] [--no-password [--google <identifiant>] [--unverified]]')
+        if (google && !/^\d{5,30}$/.test(google)) throw new Error('--google : identifiant numérique du compte Google')
+        if (google && db.prepare("SELECT 1 FROM account WHERE providerId = 'google' AND accountId = ?").get(google)) throw new Error('Ce compte Google est déjà lié à un autre compte')
+        const pw = noPassword ? null : await askHidden('Mot de passe : ')
+        const u = await createAccount(email, name.join(' '), pw, isAdmin ? 'admin' : 'user', verified)
+        if (google) await (await auth.$context).internalAdapter.linkAccount({ userId: u.id, providerId: 'google', accountId: google })
         console.log(`Compte ${u.email} créé (n° ${u.id}${isAdmin ? ', admin' : ''})`)
         break
       }

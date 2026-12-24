@@ -117,6 +117,7 @@ connect-cli set-password <email>
 connect-cli set-role <email> <user|admin>
 connect-cli invite [--email x] [--note y]
 connect-cli create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent] [--logout adresse]… [--mode invite]
+connect-cli create-user <email> <nom> --no-password [--google <identifiant>] [--unverified]   # reprise d'une autre app, sans e-mail
 connect-cli rename-client <client_id> <id-lisible>          # avant tout jeton (ex. distract)
 connect-cli attach-client <client_id> <app>                 # même app : une règle, un accès, une ligne (ex. organize-desktop organize)
 connect-cli list-clients
