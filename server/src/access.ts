@@ -5,6 +5,30 @@
 // Vérifié à l'autorisation OIDC, à l'appairage d'un appareil et à chaque renouvellement de jeton.
 import { db } from './db'
 
+/** App d'une inscription OIDC : l'app de bureau d'ORGANIZE. est ORGANIZE. (même règle, mêmes accès, un seul nom affiché) */
+export const appOf = (clientId: string) => (db.prepare('SELECT app_id FROM app_parts WHERE client_id = ?').get(clientId) as { app_id: string } | undefined)?.app_id ?? clientId
+/** Autres inscriptions OIDC de la même app */
+export const partsOf = (appId: string) => (db.prepare('SELECT client_id FROM app_parts WHERE app_id = ? ORDER BY client_id').all(appId) as { client_id: string }[]).map((r) => r.client_id)
+/** Condition SQL (table oauthClient) : une ligne par app, sans les inscriptions rattachées */
+export const ONE_PER_APP = 'clientId NOT IN (SELECT client_id FROM app_parts)'
+
+/**
+ * Rattache une inscription à une app. La règle de l'app reste ; un compte qui n'avait d'accès (même retiré) qu'à
+ * l'inscription rattachée le garde, sinon c'est l'accès de l'app qui compte.
+ */
+export function attachClient(clientId: string, appId: string) {
+  if (clientId === appId) throw new Error('Une app ne se rattache pas à elle-même')
+  for (const id of [clientId, appId]) if (!db.prepare('SELECT 1 FROM oauthClient WHERE clientId = ?').get(id)) throw new Error(`App introuvable : ${id}`)
+  if (appOf(appId) !== appId) throw new Error(`${appId} est déjà rattachée à ${appOf(appId)}`)
+  if (partsOf(clientId).length) throw new Error(`${clientId} a ses propres inscriptions rattachées`)
+  db.transaction(() => {
+    for (const t of ['app_grants', 'app_group_grants']) db.prepare(`UPDATE OR IGNORE ${t} SET client_id = ? WHERE client_id = ?`).run(appId, clientId)
+    for (const t of ['access_requests', 'app_activity']) db.prepare(`UPDATE ${t} SET client_id = ? WHERE client_id = ?`).run(appId, clientId)
+    for (const t of ['app_policies', 'app_grants', 'app_group_grants']) db.prepare(`DELETE FROM ${t} WHERE client_id = ?`).run(clientId)
+    db.prepare('INSERT INTO app_parts (client_id, app_id) VALUES (?, ?) ON CONFLICT(client_id) DO UPDATE SET app_id = excluded.app_id').run(clientId, appId)
+  })()
+}
+
 export type AppMode = 'open' | 'invite' | 'request' | 'admins' | 'closed'
 export type AppRole = 'user' | 'admin'
 export type GrantSource = 'invite' | 'admin' | 'request' | 'import' | 'open' | 'group'
@@ -47,7 +71,8 @@ interface PolicyRow {
   activity_days: number
 }
 
-export function policyOf(clientId: string): AppPolicy {
+export function policyOf(id: string): AppPolicy {
+  const clientId = appOf(id)
   const r = db.prepare('SELECT * FROM app_policies WHERE client_id = ?').get(clientId) as PolicyRow | undefined
   if (!r) return { clientId, ...DEFAULT_POLICY }
   return {
@@ -62,7 +87,8 @@ export function policyOf(clientId: string): AppPolicy {
   }
 }
 
-export function setPolicy(clientId: string, patch: Partial<Omit<AppPolicy, 'clientId'>>) {
+export function setPolicy(id: string, patch: Partial<Omit<AppPolicy, 'clientId'>>) {
+  const clientId = appOf(id)
   const p = { ...policyOf(clientId), ...patch }
   db.prepare(
     `INSERT INTO app_policies (client_id, mode, require_verified, require_2fa, invite_who, invites_per_week, access_days, activity_days, updated_at)
@@ -77,7 +103,7 @@ export function setPolicy(clientId: string, patch: Partial<Omit<AppPolicy, 'clie
 /** App supprimée : sa règle, ses accès, ses groupes, ses demandes et son activité partent avec elle */
 export function deleteClientAccess(clientId: string) {
   db.transaction(() => {
-    for (const t of ['app_policies', 'app_grants', 'app_group_grants', 'access_requests', 'app_activity']) db.prepare(`DELETE FROM ${t} WHERE client_id = ?`).run(clientId)
+    for (const t of ['app_policies', 'app_grants', 'app_group_grants', 'access_requests', 'app_activity', 'app_parts']) db.prepare(`DELETE FROM ${t} WHERE client_id = ?`).run(clientId)
   })()
 }
 
@@ -131,7 +157,8 @@ function groupRole(clientId: string, userId: number): AppRole | null {
   return rows.some((r) => r.role === 'admin') ? 'admin' : 'user'
 }
 
-export function accessOf(userId: number | string, clientId: string): Access {
+export function accessOf(userId: number | string, client: string): Access {
+  const clientId = appOf(client)
   const id = Number(userId)
   const u = factsOf(id)
   const groups = u ? groupsOf(id) : []
@@ -179,7 +206,8 @@ const GRANT_COLS =
  * Donne (ou rend) l'accès. `exact` (geste d'un admin) pose le rôle et la fin tels quels ; sinon (invitation, demande,
  * reprise) un accès déjà actif n'est jamais réduit : il garde le rôle le plus fort et la fin la plus lointaine.
  */
-export function grant(clientId: string, userId: number, o: { role?: AppRole; source: GrantSource; by?: number | null; expiresAt?: number | null; note?: string | null; exact?: boolean }) {
+export function grant(client: string, userId: number, o: { role?: AppRole; source: GrantSource; by?: number | null; expiresAt?: number | null; note?: string | null; exact?: boolean }) {
+  const clientId = appOf(client)
   const prev = grantRow(clientId, userId)
   const merge = activeGrant(prev) && !o.exact
   let role: AppRole = o.role ?? (prev && activeGrant(prev) ? prev.role : 'user')
@@ -197,11 +225,11 @@ export function grant(clientId: string, userId: number, o: { role?: AppRole; sou
 }
 
 export function revokeGrant(clientId: string, userId: number) {
-  return db.prepare('UPDATE app_grants SET revoked_at = ? WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL').run(Date.now(), clientId, userId).changes > 0
+  return db.prepare('UPDATE app_grants SET revoked_at = ? WHERE client_id = ? AND user_id = ? AND revoked_at IS NULL').run(Date.now(), appOf(clientId), userId).changes > 0
 }
 
 export const grantsOfClient = (clientId: string) =>
-  db.prepare(`SELECT ${GRANT_COLS} FROM app_grants WHERE client_id = ? ORDER BY revoked_at IS NOT NULL, created_at DESC`).all(clientId) as Grant[]
+  db.prepare(`SELECT ${GRANT_COLS} FROM app_grants WHERE client_id = ? ORDER BY revoked_at IS NOT NULL, created_at DESC`).all(appOf(clientId)) as Grant[]
 export const grantsOfUser = (userId: number) => db.prepare(`SELECT ${GRANT_COLS} FROM app_grants WHERE user_id = ? ORDER BY created_at DESC`).all(userId) as Grant[]
 
 /** Comptes dont l'accès accordé vient d'arriver à sa fin (pour couper leurs appareils) */
@@ -263,7 +291,7 @@ export const groupsOfUserFull = (userId: number) =>
   db.prepare('SELECT g.id, g.slug, g.name FROM group_members m JOIN groups g ON g.id = m.group_id WHERE m.user_id = ? ORDER BY g.name').all(userId) as { id: number; slug: string; name: string }[]
 
 export const groupGrantsOfClient = (clientId: string) =>
-  db.prepare('SELECT gg.group_id AS groupId, g.name, g.slug, gg.role FROM app_group_grants gg JOIN groups g ON g.id = gg.group_id WHERE gg.client_id = ? ORDER BY g.name').all(clientId) as {
+  db.prepare('SELECT gg.group_id AS groupId, g.name, g.slug, gg.role FROM app_group_grants gg JOIN groups g ON g.id = gg.group_id WHERE gg.client_id = ? ORDER BY g.name').all(appOf(clientId)) as {
     groupId: number
     name: string
     slug: string
@@ -271,7 +299,8 @@ export const groupGrantsOfClient = (clientId: string) =>
   }[]
 export const groupGrantsOfGroup = (groupId: number) =>
   db.prepare('SELECT client_id AS clientId, role FROM app_group_grants WHERE group_id = ?').all(groupId) as { clientId: string; role: AppRole }[]
-export function setGroupGrant(clientId: string, groupId: number, role: AppRole | null) {
+export function setGroupGrant(client: string, groupId: number, role: AppRole | null) {
+  const clientId = appOf(client)
   if (role == null) db.prepare('DELETE FROM app_group_grants WHERE client_id = ? AND group_id = ?').run(clientId, groupId)
   else db.prepare('INSERT INTO app_group_grants (client_id, group_id, role) VALUES (?, ?, ?) ON CONFLICT(client_id, group_id) DO UPDATE SET role = excluded.role').run(clientId, groupId, role)
 }
@@ -290,16 +319,17 @@ export interface AccessRequest {
 }
 const REQ_COLS = 'id, client_id AS clientId, user_id AS userId, message, created_at AS createdAt, decided_at AS decidedAt, decided_by AS decidedBy, decision'
 
-export function requestAccess(clientId: string, userId: number, message: string | null) {
+export function requestAccess(client: string, userId: number, message: string | null) {
+  const clientId = appOf(client)
   const pending = db.prepare('SELECT id FROM access_requests WHERE client_id = ? AND user_id = ? AND decided_at IS NULL').get(clientId, userId) as { id: number } | undefined
   if (pending) return pending.id
   return Number(db.prepare('INSERT INTO access_requests (client_id, user_id, message, created_at) VALUES (?, ?, ?, ?)').run(clientId, userId, message?.trim().slice(0, 300) || null, Date.now()).lastInsertRowid)
 }
 export const requestById = (id: number) => db.prepare(`SELECT ${REQ_COLS} FROM access_requests WHERE id = ?`).get(id) as AccessRequest | undefined
 export const pendingRequestOf = (clientId: string, userId: number) =>
-  db.prepare(`SELECT ${REQ_COLS} FROM access_requests WHERE client_id = ? AND user_id = ? AND decided_at IS NULL`).get(clientId, userId) as AccessRequest | undefined
+  db.prepare(`SELECT ${REQ_COLS} FROM access_requests WHERE client_id = ? AND user_id = ? AND decided_at IS NULL`).get(appOf(clientId), userId) as AccessRequest | undefined
 export const requestsOfClient = (clientId: string, pendingOnly = true) =>
-  db.prepare(`SELECT ${REQ_COLS} FROM access_requests WHERE client_id = ?${pendingOnly ? ' AND decided_at IS NULL' : ''} ORDER BY created_at DESC LIMIT 200`).all(clientId) as AccessRequest[]
+  db.prepare(`SELECT ${REQ_COLS} FROM access_requests WHERE client_id = ?${pendingOnly ? ' AND decided_at IS NULL' : ''} ORDER BY created_at DESC LIMIT 200`).all(appOf(clientId)) as AccessRequest[]
 export const pendingRequests = () => db.prepare(`SELECT ${REQ_COLS} FROM access_requests WHERE decided_at IS NULL ORDER BY created_at DESC LIMIT 300`).all() as AccessRequest[]
 export const decideRequest = (id: number, approve: boolean, by: number) =>
   db.prepare('UPDATE access_requests SET decided_at = ?, decided_by = ?, decision = ? WHERE id = ? AND decided_at IS NULL').run(Date.now(), by, approve ? 'approved' : 'denied', id).changes > 0
@@ -316,7 +346,8 @@ export interface ActivityItem {
 const cleanKind = (k: string) => k.replace(/[^a-z0-9_.-]/gi, '').slice(0, 40) || 'event'
 
 /** Enregistre l'activité d'un compte dans une app (seulement s'il y a accès) ; renvoie le nombre de lignes gardées */
-export function recordActivity(clientId: string, userId: number, items: ActivityItem[]) {
+export function recordActivity(client: string, userId: number, items: ActivityItem[]) {
+  const clientId = appOf(client)
   const now = Date.now()
   const ins = db.prepare('INSERT INTO app_activity (client_id, user_id, at, kind, label, detail) VALUES (?, ?, ?, ?, ?, ?)')
   let n = 0

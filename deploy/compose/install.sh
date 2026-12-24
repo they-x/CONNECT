@@ -111,6 +111,8 @@ if has organize; then
   fi
   register organize ORGANIZE. "https://$(value ORGANIZE_DOMAIN)" /api/auth/callback secrets/organize.env
   connect create-client "ORGANIZE. (ordinateur)" device "https://$(value ORGANIZE_DOMAIN)/login" --skip-consent --id organize-desktop --if-missing >/dev/null
+  # Le site et l'app de bureau sont une seule app : mêmes accès, une seule ligne
+  connect attach-client organize-desktop organize >/dev/null
   connect grant "$admin" organize admin >/dev/null
   connect grant "$admin" organize-desktop admin >/dev/null
 fi
