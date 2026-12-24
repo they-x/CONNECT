@@ -558,9 +558,9 @@ function CreateClient({ onClose }: { onClose: () => void }) {
         </div>
         <label className="block">
           <span className="label-section mb-2 block">Adresses de retour (une par ligne)</span>
-          <textarea className="field min-h-[90px] font-mono text-[13px]!" value={redirects} onChange={(e) => setRedirects(e.target.value)} required placeholder="https://distract.inferi.fr/api/auth/oauth2/callback/connect" />
+          <textarea className="field min-h-[90px] font-mono text-[13px]!" value={redirects} onChange={(e) => setRedirects(e.target.value)} required placeholder="https://distract.exemple.com/api/auth/oauth2/callback/connect" />
         </label>
-        <Field label="Adresse de l’app (facultatif)" type="url" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="https://distract.inferi.fr" />
+        <Field label="Adresse de l’app (facultatif)" type="url" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="https://distract.exemple.com" />
         <div>
           <p className="label-section mb-2">Qui peut l’utiliser</p>
           <Choice label="Règle d’accès" value={mode} onChange={setMode} options={(Object.keys(MODE_LABEL) as AppMode[]).map((m) => ({ value: m, label: MODE_LABEL[m] }))} />

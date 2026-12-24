@@ -2,7 +2,7 @@
   "name": "connect",
   "version": "1.0.0",
   "private": true,
-  "description": "CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect des apps inferi.fr",
+  "description": "CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect de la suite They X.",
   "type": "module",
   "engines": {
     "node": ">=22"

@@ -1,5 +1,5 @@
 import websocket from '@fastify/websocket'
-// CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect des apps inferi.fr.
+// CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect de la suite They X..
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

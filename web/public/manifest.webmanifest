@@ -1,7 +1,7 @@
 {
   "name": "CONNECT.",
   "short_name": "CONNECT.",
-  "description": "Ton compte unique pour les apps inferi.fr",
+  "description": "Ton compte unique pour toutes tes apps",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",

@@ -75,7 +75,7 @@ export function OverviewPage() {
   return (
     <>
       <PageTitle label="Compte" title={`Salut ${me.user.name.split(' ')[0]}`}>
-        Ton compte unique pour les apps inferi.fr. Tout ce qui touche à ta connexion se règle ici.
+        Ton compte unique pour toutes tes apps. Tout ce qui touche à ta connexion se règle ici.
       </PageTitle>
       <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1">
         <Stat label="Apps autorisées" value={apps.data?.length ?? '–'} />

@@ -6,7 +6,7 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 ## Règles de travail
 
 - **Toujours répondre en français.** Commentaires de code et messages de commit en français aussi (titre, corps en liste).
-- Dépôt **séparé de DISTRACT** (`Lunaris-AC/DISTRACT`) : CONNECT. a sa machine, sa base et ses secrets. DISTRACT en sera
+- Dépôt **séparé de DISTRACT** (`they-x/DISTRACT`) : CONNECT. a sa machine, sa base et ses secrets. DISTRACT en sera
   un client OIDC comme les autres ; rien de DISTRACT n'est importé ici (copies assumées : `clientIp.ts`, `HCaptcha.tsx`).
 - Une branche par sujet, PR vers `master` ; c'est le propriétaire du dépôt qui fusionne (ne jamais fusionner ni activer
   l'auto-merge).
@@ -42,8 +42,11 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 ## Vérifier
 
 ```bash
-npm run check && npm run build
+npm run check && npm run build && node --test server/*.test.mjs
 ```
+
+La CI (`.github/workflows/build.yml`, runner `connect-1` du CT 209, étiquette `connect-linux`) fait les mêmes contrôles
+sur chaque PR. Elle ne met rien en service. Suite installable chez n'importe qui : `deploy/compose/`.
 
 Tests de bout en bout (scripts de session, hors dépôt) : conteneur jetable sur le CT 212, même image
 (`docker run --rm --name connect-test -p 127.0.0.1:3101:3100 -v <dossier vide>:/data`, `CONNECT_URL=http://localhost:3101`,

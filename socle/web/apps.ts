@@ -1,4 +1,4 @@
-// La suite inferi.fr : CONNECT. est la base (identité, accès, canaux), les apps s'y branchent.
+// La suite They X. : CONNECT. est la base (identité, accès, canaux), les apps s'y branchent.
 // Seule liste des apps connues des clients ; CONNECT dit lesquelles sont activées pour un compte.
 import connectSymbol from './brand/connect.svg'
 import distractSymbol from './brand/distract.svg'
@@ -18,10 +18,22 @@ export interface SuiteApp {
   symbol: string
 }
 
+/**
+ * Adresse par défaut d'une app : même domaine que la page ouverte (connect.exemple.com → distract.exemple.com). Celles que
+ * CONNECT. annonce (`activeSuite`) la remplacent.
+ */
+function sibling(id: AppId) {
+  if (typeof location === 'undefined') return ''
+  const { protocol, hostname, port, origin } = location
+  // Adresse IP, « localhost » ou domaine nu : pas de sous-domaine voisin
+  if (!/^[^.]+(\.[^.]+){2,}$/.test(hostname) || /^[\d.]+$/.test(hostname)) return origin
+  return `${protocol}//${id}.${hostname.slice(hostname.indexOf('.') + 1)}${port ? ':' + port : ''}`
+}
+
 const DEFAULTS: Record<AppId, SuiteApp> = {
-  connect: { id: 'connect', name: 'CONNECT.', tagline: 'Compte, accès et appareils', origin: 'https://connect.inferi.fr', symbol: connectSymbol },
-  distract: { id: 'distract', name: 'DISTRACT', tagline: 'Films, musique, jeux et livres', origin: 'https://distract.inferi.fr', symbol: distractSymbol },
-  organize: { id: 'organize', name: 'ORGANIZE.', tagline: 'Notes, documents et bases', origin: 'https://organize.inferi.fr', symbol: organizeSymbol },
+  connect: { id: 'connect', name: 'CONNECT.', tagline: 'Compte, accès et appareils', origin: sibling('connect'), symbol: connectSymbol },
+  distract: { id: 'distract', name: 'DISTRACT', tagline: 'Films, musique, vidéos et direct', origin: sibling('distract'), symbol: distractSymbol },
+  organize: { id: 'organize', name: 'ORGANIZE.', tagline: 'Notes, documents et bases', origin: sibling('organize'), symbol: organizeSymbol },
 }
 
 let suite: Record<AppId, SuiteApp> = { ...DEFAULTS }
@@ -52,8 +64,9 @@ export interface ActiveApp {
   social: boolean
 }
 
-/** Apps activées, dans l'ordre de la suite ; une app inconnue du socle garde le nom et l'adresse donnés par CONNECT */
+/** Apps activées, dans l'ordre de la suite. L'adresse déclarée dans CONNECT. fait foi, y compris pour les liens entre apps */
 export function activeSuite(list: ActiveApp[] | undefined) {
+  for (const a of list ?? []) if (isAppId(a.id) && a.uri && /^https?:\/\//.test(a.uri)) suite[a.id] = { ...suite[a.id], origin: new URL(a.uri).origin }
   const known = suiteApps()
   return (list ?? [])
     .map((a) => {

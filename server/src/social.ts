@@ -381,12 +381,13 @@ export function socialRoutes(
         if (expected.length !== digest.length || !timingSafeEqual(expected,digest)) return deny()
         const user = Number(req.headers['x-connect-user'])
         const link = links().find(l => l.client==='organize')
-        if (!Number.isSafeInteger(user) || user <= 0 || !link || !authorized(user,'organize',link.channel)) return deny()
+        if (!Number.isSafeInteger(user) || user <= 0 || !accessOf(user, 'organize').allowed) return deny()
         const route = (req.params as {'*':string})['*']
-        // Suite : les apps que ce compte peut ouvrir (lanceur, liens entre apps) ; « social » = même canal de messages
+        // Suite : les apps que ce compte peut ouvrir (lanceur, liens entre apps) ; « social » = même canal de messages.
+        // Ne demande pas de canal : une installation neuve n'en a pas encore
         if (route === 'apps' && req.method === 'GET') {
           reply.header('Cache-Control', 'private, no-store')
-          const shared = new Set(links().filter((l) => l.channel === link.channel).map((l) => l.client))
+          const shared = new Set(links().filter((l) => l.channel === link?.channel).map((l) => l.client))
           const apps = (db.prepare('SELECT clientId, name, icon, uri FROM oauthClient WHERE NOT COALESCE(disabled,0) ORDER BY name').all() as { clientId: string; name: string | null; icon: string | null; uri: string | null }[])
             .filter((c) => accessOf(user, c.clientId).allowed)
             .map((c) => ({
@@ -398,6 +399,7 @@ export function socialRoutes(
             }))
           return { apps: [{ id: 'connect', name: 'CONNECT.', uri: config.publicUrl, icon: null, social: false }, ...apps] }
         }
+        if (!link || !authorized(user,'organize',link.channel)) return deny()
         const list = profiles(link.channel,user) as {id:number}[]
         if (route === 'profiles' && req.method==='GET') return {owner:link.owner, profiles:list}
         const profile = Number(req.headers['x-connect-profile'])

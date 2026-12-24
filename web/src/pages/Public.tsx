@@ -54,8 +54,8 @@ export function RegisterPage() {
       <h1 className="mt-8 font-display text-[34px] leading-tight">Créer un compte</h1>
       <p className="mt-2 text-[15px] text-muted">
         {open
-          ? 'Un compte pour toutes les apps inferi.fr. Certaines s’ouvrent à tous, d’autres sur invitation : une clé reçue s’ajoute ici ou plus tard.'
-          : 'L’inscription se fait sur invitation. Ton compte servira pour toutes les apps inferi.fr.'}
+          ? 'Un compte pour toutes les apps. Certaines s’ouvrent à tous, d’autres sur invitation : une clé reçue s’ajoute ici ou plus tard.'
+          : 'L’inscription se fait sur invitation. Ton compte servira pour toutes les apps.'}
       </p>
       <form onSubmit={submit} className="mt-8 grid gap-4">
         {!params.get('invite') && (
@@ -604,7 +604,7 @@ export function HelpPage() {
       <h1 className="mt-8 font-display text-[34px] leading-tight">Aide</h1>
       <div className="mt-5 grid gap-5 text-[15px] text-muted">
         <p>
-          <strong className="text-text">CONNECT.</strong> est ton compte unique pour les apps inferi.fr (DISTRACT et les suivantes). Une connexion ici te connecte partout : chaque app te demande seulement ton accord la première fois.
+          <strong className="text-text">CONNECT.</strong> est ton compte unique pour les apps (DISTRACT et les suivantes). Une connexion ici te connecte partout : chaque app te demande seulement ton accord la première fois.
         </p>
         <p>
           <strong className="text-text">Sur une TV ou un ordinateur</strong>, l’app affiche un code : ouvre {location.host}/device depuis ton téléphone et entre-le.
