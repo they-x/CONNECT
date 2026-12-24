@@ -42,8 +42,11 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
 ## Vérifier
 
 ```bash
-npm run check && npm run build
+npm run check && npm run build && node --test server/*.test.mjs
 ```
+
+La CI (`.github/workflows/build.yml`, runner `connect-1` du CT 209, étiquette `connect-linux`) fait les mêmes contrôles
+sur chaque PR. Elle ne met rien en service. Suite installable chez n'importe qui : `deploy/compose/`.
 
 Tests de bout en bout (scripts de session, hors dépôt) : conteneur jetable sur le CT 212, même image
 (`docker run --rm --name connect-test -p 127.0.0.1:3101:3100 -v <dossier vide>:/data`, `CONNECT_URL=http://localhost:3101`,
