@@ -4,7 +4,7 @@ import { ArrowLeft, LogOut, MoreHorizontal, Pencil, Reply, SmilePlus, Trash2, Us
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { suiteApps } from '../apps'
 import { cx } from '../cx'
-import type { ChatMessage, ChatSummary, SocialPerson } from '../types'
+import type { ChatMessage, ChatSummary, Presence, SocialPerson } from '../types'
 import { Avatar, Skeleton } from '../ui'
 import { ChatError, REACTIONS } from './client'
 import { Attachments } from './Attachments'
@@ -12,11 +12,26 @@ import { Composer, type ComposerHandle } from './Composer'
 import { dayLabel } from './format'
 import { useChatHost } from './host'
 import { MediaCard } from './MediaCard'
+import { presenceText } from './presence'
 
-/** Avatar d'une personne du canal */
-export function PersonAvatar({ person, size = 44 }: { person: Pick<SocialPerson, 'name' | 'color' | 'avatar'>; size?: number }) {
+/** Avatar d'une personne du canal ; avec `presence`, une pastille : vert en ligne, rouge si elle regarde ou écoute */
+export function PersonAvatar({ person, size = 44, presence }: { person: Pick<SocialPerson, 'name' | 'color' | 'avatar'>; size?: number; presence?: Presence }) {
   const { avatar } = useChatHost()
-  return <Avatar name={person.name} color={person.color} src={avatar(person)} size={size} />
+  const dot = Math.max(10, size * 0.28)
+  return (
+    <span className="relative shrink-0" style={{ width: size, height: size }}>
+      <Avatar name={person.name} color={person.color} src={avatar(person)} size={size} />
+      {presence?.status === 'online' && (
+        <span aria-hidden className={cx('absolute right-0 bottom-0 rounded-full ring-[3px] ring-bg', presence.activity ? 'bg-accent' : 'bg-online')} style={{ width: dot, height: dot }} />
+      )}
+    </span>
+  )
+}
+
+/** Moi dans ce canal */
+export function useSocialMe() {
+  const { api, key } = useChatHost()
+  return useQuery({ queryKey: key('me'), queryFn: api.me, retry: false, staleTime: 60_000 })
 }
 
 /** Badge [ADMIN] rouge à côté du pseudo d'un administrateur (même badge dans toutes les apps) */
@@ -38,7 +53,8 @@ export function AdminBadge({ className }: { className?: string }) {
 export function ChatAvatar({ chat, meId, size }: { chat: ChatSummary; meId?: string; size: number }) {
   const others = chat.members.filter((m) => m.id !== meId && m.relation !== 'self')
   const first = others[0] ?? chat.members[0]
-  if ((chat.kind === 'direct' || others.length === 1) && first) return <PersonAvatar person={first} size={size} />
+  const presence = useChatHost().live.usePresence(first ?? { id: '', presence: undefined })
+  if ((chat.kind === 'direct' || others.length === 1) && first) return <PersonAvatar person={first} presence={chat.kind === 'direct' ? presence : undefined} size={size} />
   return (
     <span className="relative shrink-0" style={{ width: size, height: size }}>
       {others.slice(0, 2).map((m, i) => (
@@ -50,9 +66,16 @@ export function ChatAvatar({ chat, meId, size }: { chat: ChatSummary; meId?: str
   )
 }
 
-export function ChatView({ chatId, meId, onBack, onTyping, typing }: { chatId: string; meId?: string; onBack?: () => void; onTyping?: () => void; typing?: ReactNode }) {
+/** `compact` : sans en-tête, quand la conversation est déjà titrée par ce qui l'entoure (volet, salon d'une séance) */
+export function ChatView({ chatId, compact, onBack }: { chatId: string; compact?: boolean; onBack?: () => void }) {
   const host = useChatHost()
-  const { api, key, poll } = host
+  const { api, key, poll, live } = host
+  const meId = useSocialMe().data?.id
+  const { onView, onUnread, sendTyping } = live
+  useEffect(() => {
+    onView(chatId)
+    return () => onView(null)
+  }, [chatId, onView])
   const qc = useQueryClient()
   const chat = useQuery({ queryKey: key('chat', chatId), queryFn: () => api.chat(chatId), refetchInterval: poll || false, retry: false })
   const messages = useQuery({
@@ -82,10 +105,11 @@ export function ChatView({ chatId, meId, onBack, onTyping, typing }: { chatId: s
   // Lu : dès que la conversation est visible
   const myRead = chat.data?.readBy[meId ?? ''] ?? 0
   useEffect(() => {
-    if (!lastId || lastId <= myRead) return
+    if (!meId || !lastId || lastId <= myRead) return
     const go = () => {
       if (document.visibilityState !== 'visible') return
-      api.read(chatId, lastId).then(() => {
+      api.read(chatId, lastId).then((r) => {
+        if (r?.unreadChats !== undefined) onUnread({ chats: r.unreadChats })
         qc.setQueryData<ChatSummary>(key('chat', chatId), (c) => c && { ...c, unread: 0, readBy: { ...c.readBy, [meId ?? '']: lastId } })
         qc.setQueryData<ChatSummary[]>(key('chats'), (l) => l?.map((c) => (c.id === chatId ? { ...c, unread: 0 } : c)))
       }, () => undefined)
@@ -93,7 +117,7 @@ export function ChatView({ chatId, meId, onBack, onTyping, typing }: { chatId: s
     go()
     document.addEventListener('visibilitychange', go)
     return () => document.removeEventListener('visibilitychange', go)
-  }, [api, chatId, key, lastId, meId, myRead, qc])
+  }, [api, chatId, key, lastId, meId, myRead, onUnread, qc])
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key('chat', chatId) })
@@ -137,7 +161,7 @@ export function ChatView({ chatId, meId, onBack, onTyping, typing }: { chatId: s
           <p className="font-bold">Dépose tes fichiers ici</p>
         </div>
       )}
-      {c ? <ChatHeader chat={c} meId={meId} onBack={onBack} onChanged={refresh} /> : <div className="h-[68px] border-b border-line" />}
+      {compact ? null : c ? <ChatHeader chat={c} meId={meId} onBack={onBack} onChanged={refresh} /> : <div className="h-[68px] border-b border-line" />}
       <div
         ref={scroller}
         onScroll={(e) => {
@@ -203,14 +227,14 @@ export function ChatView({ chatId, meId, onBack, onTyping, typing }: { chatId: s
           </>
         )}
       </div>
-      <p className="h-5 px-5 text-[12px] text-muted italic">{typing}</p>
+      <Typing chatId={chatId} members={byId} meId={meId} />
       <Composer
         chatId={chatId}
         handle={composer}
         replyTo={replyTo}
         replyName={replyTo?.authorId === meId ? 'Toi' : byId.get(replyTo?.authorId ?? '')?.name}
         onCancelReply={() => setReplyTo(null)}
-        onTyping={onTyping}
+        onTyping={() => sendTyping(chatId)}
         onSent={() => {
           stick.current = true
           refresh()
@@ -221,8 +245,9 @@ export function ChatView({ chatId, meId, onBack, onTyping, typing }: { chatId: s
 }
 
 function ChatHeader({ chat, meId, onBack, onChanged }: { chat: ChatSummary; meId?: string; onBack?: () => void; onChanged: () => void }) {
-  const { api, toast } = useChatHost()
+  const { api, toast, live } = useChatHost()
   const other = chat.kind === 'direct' ? chat.members.find((m) => m.id !== meId && m.relation !== 'self') : undefined
+  const presence = live.usePresence(other ?? { id: '', presence: undefined })
   const [menu, setMenu] = useState(false)
   const [adding, setAdding] = useState(false)
   const leave = useMutation({ mutationFn: () => api.removeMember(chat.id, 'me'), onSuccess: () => (onChanged(), onBack?.()) })
@@ -241,7 +266,7 @@ function ChatHeader({ chat, meId, onBack, onChanged }: { chat: ChatSummary; meId
           {other?.admin && <AdminBadge />}
         </p>
         <p className="truncate text-[13px] text-muted">
-          {other ? `@${other.handle}` : `${chat.members.length} membres · ${chat.members.map((m) => m.name).join(', ')}`}
+          {other ? presenceText(presence) || `@${other.handle}` : `${chat.members.length} membres · ${chat.members.map((m) => m.name).join(', ')}`}
         </p>
       </div>
       {chat.kind === 'group' && (
@@ -542,4 +567,12 @@ function ReadBy({ chat, lastId, meId, mineLast }: { chat: ChatSummary; lastId: n
       ))}
     </div>
   )
+}
+
+function Typing({ chatId, members, meId }: { chatId: string; members: Map<string, SocialPerson>; meId?: string }) {
+  const names = useChatHost()
+    .live.useTyping(chatId)
+    .filter((id) => id !== meId)
+    .map((id) => members.get(id)?.name ?? '…')
+  return <p className="h-5 px-5 text-[12px] text-muted italic">{names.length ? `${names.join(', ')} ${names.length > 1 ? 'écrivent' : 'écrit'}…` : ''}</p>
 }

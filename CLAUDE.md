@@ -30,7 +30,8 @@ procédure, une adresse ou un piège change. Fonctionnement et commandes : `READ
   composants, lanceur, messagerie, Slint). Il se modifie **ici seulement**, puis se recopie dans chaque app
   (`node socle/sync.mjs ../<APP> [--slint]`) ; une app ne touche jamais sa copie (`check.mjs`). Guide : `socle/GUIDE.md`.
   Le site de CONNECT. l'importe aussi (`web/src/index.css`). Vérifier : `npx tsc -p socle/tsconfig.json`.
-- Fédération sociale : `GET /api/federation/<app>/apps` liste les apps activées pour le compte (lanceur des apps).
+- Lanceur des apps (`suiteApps`, `server/src/social.ts`) : `GET /api/federation/<app>/apps` (ORGANIZE.), `GET /api/service/users/<id>/suite`
+  (apps maison à jeton, DISTRACT) et `GET /api/me/suite` (CONNECT.).
 
 ## Infra
 

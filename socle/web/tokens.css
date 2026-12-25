@@ -50,10 +50,10 @@
   --page-top: 36px;
   /* Hauteur de l'en-tête de page (titre et actions transverses) */
   --orb: 60px;
-  /* Largeur réservée au menu latéral, posée par la coquille de chaque app */
+  /* Largeur réservée au menu latéral, écart compris : posée par SuiteNav (0 sur téléphone ou sans menu) */
   --nav-w: 0px;
   /* Écart entre le menu flottant et les bords de la fenêtre */
-  --nav-gap: 8px;
+  --nav-gap: 12px;
 }
 
 @media (max-width: 1279px) {
