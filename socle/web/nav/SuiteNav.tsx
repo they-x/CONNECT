@@ -279,7 +279,9 @@ export interface NavTab {
   active: boolean
 }
 export interface NavItemProps {
-  to: string
+  /** Page de l'entrée ; absente, `onClick` fait le travail (volet, menu) */
+  to?: string
+  onClick?: (e: MouseEvent<HTMLElement>) => void
   label: string
   icon: ComponentType<{ size?: number; strokeWidth?: number; className?: string; style?: CSSProperties }>
   active: boolean
@@ -291,7 +293,7 @@ export interface NavItemProps {
   onContextMenu?: (e: MouseEvent) => void
 }
 
-export function NavItem({ to, label, icon: Icon, active, badge, tabs = [], up, onContextMenu }: NavItemProps) {
+export function NavItem({ to, onClick, label, icon: Icon, active, badge, tabs = [], up, onContextMenu }: NavItemProps) {
   const { Link, expanded } = useSuiteNav()
   const ref = useRef<HTMLLIElement>(null)
   // Module actif amené dans la partie visible du panneau (ses onglets compris)
@@ -300,24 +302,30 @@ export function NavItem({ to, label, icon: Icon, active, badge, tabs = [], up, o
     const t = setTimeout(() => ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 250)
     return () => clearTimeout(t)
   }, [active, expanded])
+  const box = cx(
+    'relative flex h-11 items-center gap-3 rounded-[8px] transition-colors duration-150',
+    expanded ? 'px-3' : 'justify-center',
+    active ? 'bg-text text-bg' : 'text-muted hover:bg-raised hover:text-text',
+  )
+  const inner = (
+    <>
+      <Icon size={20} strokeWidth={1.8} />
+      {expanded && <span className="flex-1 truncate text-[14px] font-semibold">{label}</span>}
+      {!!badge && <NavBadge n={badge} className={expanded ? '' : 'absolute top-0.5 right-0.5'} />}
+      {expanded && active && !badge && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent" />}
+    </>
+  )
   return (
     <li ref={ref} className="group relative">
-      <Link
-        to={to}
-        aria-label={label}
-        aria-current={active ? 'page' : undefined}
-        onContextMenu={onContextMenu}
-        className={cx(
-          'relative flex h-11 items-center gap-3 rounded-[8px] transition-colors duration-150',
-          expanded ? 'px-3' : 'justify-center',
-          active ? 'bg-text text-bg' : 'text-muted hover:bg-raised hover:text-text',
-        )}
-      >
-        <Icon size={20} strokeWidth={1.8} />
-        {expanded && <span className="flex-1 truncate text-[14px] font-semibold">{label}</span>}
-        {!!badge && <NavBadge n={badge} className={expanded ? '' : 'absolute top-0.5 right-0.5'} />}
-        {expanded && active && !badge && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent" />}
-      </Link>
+      {to ? (
+        <Link to={to} aria-label={label} aria-current={active ? 'page' : undefined} onClick={onClick} onContextMenu={onContextMenu} className={box}>
+          {inner}
+        </Link>
+      ) : (
+        <button type="button" aria-label={badge ? `${label} (${badge} non lues)` : label} aria-pressed={active} title={expanded || tabs.length ? undefined : label} onClick={onClick} onContextMenu={onContextMenu} className={cx(box, 'w-full text-left')}>
+          {inner}
+        </button>
+      )}
       {expanded && active && tabs.length > 0 && (
         <ul className="suite-rise relative mx-1.5 -mt-1 grid gap-0.5 rounded-b-[10px] border border-t-0 border-line bg-raised px-1.5 pt-3 pb-1.5">
           {tabs.map((t) => (
@@ -325,7 +333,7 @@ export function NavItem({ to, label, icon: Icon, active, badge, tabs = [], up, o
           ))}
         </ul>
       )}
-      {!expanded && (
+      {!expanded && (to || tabs.length > 0) && (
         <div
           className={cx(
             'pointer-events-none invisible absolute left-full z-10 pl-3 opacity-0 transition-[opacity,visibility] duration-150 group-focus-within:pointer-events-auto group-focus-within:visible group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:visible group-hover:opacity-100',
@@ -335,7 +343,7 @@ export function NavItem({ to, label, icon: Icon, active, badge, tabs = [], up, o
           <div className="max-h-[calc(100dvh-32px)] min-w-[200px] overflow-y-auto rounded-[10px] border border-line bg-nav p-1.5">
             <p className="mono-label px-3 pt-2 pb-1.5 text-[10px] text-faint">{label}</p>
             <ul className="grid gap-0.5">
-              {(tabs.length ? tabs : [{ to, label: 'Ouvrir', active }]).map((t) => (
+              {(tabs.length ? tabs : [{ to: to!, label: 'Ouvrir', active }]).map((t) => (
                 <SubTab key={t.to} t={t} />
               ))}
             </ul>

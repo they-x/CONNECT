@@ -161,12 +161,12 @@ Ils sont dans `socle/web/ui.tsx`. Chaque app pose ses propres liens, et le socle
 | `Skeleton`, `EmptyState`, `LoadFailed` | États de chargement, liste vide, et erreur avec « Réessayer ». |
 | `Avatar` | Photo, ou à défaut l'initiale en Doto sur la couleur du profil (`PROFILE_COLORS`, les mêmes partout). |
 | `SuiteMenu` | Lanceur des apps activées. |
-| `SuiteNav`, `NavGroup`, `NavItem` | Menu latéral, barre et tiroir du téléphone. |
+| `SuiteNav`, `NavGroup`, `NavItem` | Menu latéral, barre et tiroir du téléphone. `NavItem` prend `to` (page) ou `onClick` (action : ouvrir la boîte de réception…). |
 | `AccountSheet`, `SheetIdentity`, `SheetBlock`, `SheetToggle`, `SheetPresence`, `SheetShortcuts`, `SheetActions` | Volet du compte. |
 | `SearchFrame` | Fenêtre de recherche. |
 | `contextMenu`, `buttonMenu`, `ContextMenuHost`, `PopMenu`, `generalMenu` | Menus : clic droit, bouton « … », page. |
 | `useOverlay`, `useSuiteKeys` | Fermeture par Retour, raccourcis communs. |
-| `Inbox`, `SheetMessages`, `FriendsList`, `ChatView`, `MediaCard`… | Messagerie commune (`socle/web/chat`), page entière ou dans le volet. L'app la branche avec `ChatHostProvider`. |
+| `Inbox`, `SheetMessages`, `FriendsList`, `ChatView`, `MediaCard`… | Messagerie commune (`socle/web/chat`), page entière ou dans le volet. `SheetMessages` demande `onExpand` (passer du volet à la page entière). L'app la branche avec `ChatHostProvider`. |
 
 Un composant entre dans le socle dès qu'au moins deux apps en ont besoin, ou dès qu'il porte un contrat entre apps
 (messages, contenus, lanceur). Sinon il reste dans son app.

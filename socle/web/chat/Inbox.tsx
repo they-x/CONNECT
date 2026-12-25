@@ -1,7 +1,7 @@
 // Messages : conversations et amis à gauche, conversation ouverte à droite (l'une ou l'autre sur téléphone).
 // Même disposition que la page Messages de DISTRACT ; l'app hôte pose l'en-tête et la hauteur.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Ban, Bell, Check, MessageSquarePlus, MoreHorizontal, Search, Send, Undo2, UserMinus, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, Ban, Bell, Check, Maximize2, MessageSquarePlus, MoreHorizontal, Search, Send, Undo2, UserMinus, UserPlus, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { cx } from '../cx'
@@ -63,15 +63,21 @@ export function Inbox({ chatId, onOpen }: { chatId?: string; onOpen: (chatId: st
   )
 }
 
-/** Onglet Messages du volet du compte : la liste, ou la conversation ouverte sur place */
-export function SheetMessages({ chatId, onOpen }: { chatId: string | null; onOpen: (chatId: string | null) => void }) {
+/** Onglet Messages du volet du compte : la liste, ou la conversation ouverte sur place ; `onExpand` ouvre la page entière */
+export function SheetMessages({ chatId, onOpen, onExpand }: { chatId: string | null; onOpen: (chatId: string | null) => void; onExpand: (chatId: string | null) => void }) {
   const [creating, setCreating] = useState(false)
   if (chatId)
     return (
       <div className="flex h-full flex-col">
-        <button type="button" onClick={() => onOpen(null)} className="mono-label flex shrink-0 items-center gap-2 border-b border-line px-4 py-2.5 text-[11px] text-muted hover:text-text">
-          <ArrowLeft size={14} /> Conversations
-        </button>
+        <div className="mono-label flex shrink-0 items-center gap-2 border-b border-line py-1 pr-3 pl-4 text-[11px] text-muted">
+          <button type="button" onClick={() => onOpen(null)} className="flex h-9 shrink-0 items-center gap-2 hover:text-text">
+            <ArrowLeft size={14} /> Conversations
+          </button>
+          <SheetChatTitle chatId={chatId} />
+          <IconAction bare label="Ouvrir en grand" onClick={() => onExpand(chatId)}>
+            <Maximize2 size={14} />
+          </IconAction>
+        </div>
         <div className="min-h-0 flex-1">
           <ChatView key={chatId} chatId={chatId} compact />
         </div>
@@ -81,6 +87,9 @@ export function SheetMessages({ chatId, onOpen }: { chatId: string | null; onOpe
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 px-4 pt-3">
         <p className="mono-label flex-1 text-[11px] text-faint">Conversations</p>
+        <IconAction bare label="Ouvrir en grand" onClick={() => onExpand(null)}>
+          <Maximize2 size={14} />
+        </IconAction>
         <IconAction label="Nouveau message" onClick={() => setCreating(true)}>
           <MessageSquarePlus size={16} />
         </IconAction>
@@ -91,6 +100,13 @@ export function SheetMessages({ chatId, onOpen }: { chatId: string | null; onOpe
       {creating && <NewChatDialog onClose={() => setCreating(false)} onOpen={onOpen} />}
     </div>
   )
+}
+
+/** Avec qui : la conversation compacte n'a pas d'en-tête */
+function SheetChatTitle({ chatId }: { chatId: string }) {
+  const { api, key } = useChatHost()
+  const { data } = useQuery({ queryKey: key('chat', chatId), queryFn: () => api.chat(chatId) })
+  return <span className="min-w-0 flex-1 truncate text-right text-text">{data?.title}</span>
 }
 
 /** Demandes d'ami, conversations et notifications non lues (pastilles du menu et des onglets) */
