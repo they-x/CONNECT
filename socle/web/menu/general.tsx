@@ -2,6 +2,7 @@
 import { ArrowLeft, ArrowRight, ClipboardPaste, Copy, ExternalLink, House, Link2, RefreshCw, Scissors, Search, Settings, TextSelect } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { keys } from '../keys'
+import { coarsePointer } from '../overlay'
 import { contextMenu, type MenuEntry } from './menu'
 
 export interface GeneralMenu {
@@ -20,6 +21,8 @@ export function generalMenu(e: MouseEvent, o: GeneralMenu) {
   if (e.defaultPrevented) return
   const t = e.target as HTMLElement
   const copy = (text: string, done = 'Copié') => navigator.clipboard.writeText(text).then(() => o.toast(done))
+  // Au doigt, un appui long hors d'un lien garde la sélection et le collage du téléphone
+  if (coarsePointer() && !t.closest('a[href]')) return
   const field = t.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
   if (field && !['checkbox', 'radio', 'date', 'file', 'color', 'range'].includes(field.type)) {
     const [a, b] = [field.selectionStart ?? 0, field.selectionEnd ?? 0]

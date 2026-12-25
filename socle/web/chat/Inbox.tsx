@@ -1,7 +1,7 @@
 // Messages : conversations et amis à gauche, conversation ouverte à droite (l'une ou l'autre sur téléphone).
 // Même disposition que la page Messages de DISTRACT ; l'app hôte pose l'en-tête et la hauteur.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Ban, Bell, Check, Maximize2, MessageSquarePlus, MoreHorizontal, Search, Send, Undo2, UserMinus, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, Ban, Bell, Check, Clapperboard, Maximize2, MessageSquarePlus, MoreHorizontal, Music2, Search, Send, Tv, Undo2, UserMinus, UserPlus, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { cx } from '../cx'
@@ -411,11 +411,29 @@ export function MyPresence() {
   return me ? <SheetPresence me={me} onChange={set} /> : null
 }
 
+const ACTIVITY_ICON = { video: Clapperboard, live: Tv, music: Music2 } as const
+
 function Person({ person, compact, children }: { person: SocialPerson; compact?: boolean; children: ReactNode }) {
-  const { live, personHref, navigate } = useChatHost()
+  const { app, transport, live, personHref, navigate } = useChatHost()
   const presence = live.usePresence(person)
   const href = personHref?.(person)
   const line = presence ? presenceText(presence) : person.bio
+  // L'activité mène à sa page, dans l'app qui l'annonce
+  const activity = presence?.activity
+  const page = transport.owner === app && activity?.href && /^\/(?!\/)/.test(activity.href) ? activity.href : undefined
+  const Icon = activity && ACTIVITY_ICON[activity.kind]
+  const follow = (to: string) => (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return
+    e.preventDefault()
+    navigate(to)
+  }
+  const said = (
+    <>
+      {Icon && <Icon size={13} className="shrink-0 text-accent" aria-hidden />}
+      <span className="truncate">{line}</span>
+    </>
+  )
+  const lineClass = cx('flex min-w-0 items-center gap-1.5 text-[13px]', activity ? 'text-text/85' : 'text-muted')
   return (
     <div className={cx('flex items-center gap-3', compact ? 'py-1.5' : 'py-2')}>
       <PersonAvatar person={person} presence={presence} size={compact ? 38 : 44} />
@@ -425,11 +443,7 @@ function Person({ person, compact, children }: { person: SocialPerson; compact?:
             <a
               href={href}
               className="truncate hover:underline"
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey) return
-                e.preventDefault()
-                navigate(href)
-              }}
+              onClick={follow(href)}
             >
               {person.name}
             </a>
@@ -438,8 +452,16 @@ function Person({ person, compact, children }: { person: SocialPerson; compact?:
           )}
           {person.admin && <AdminBadge />}
           <span className="truncate text-[13px] font-normal text-faint">@{person.handle}</span>
+          {person.relation === 'family' && <span className="shrink-0 text-[11px] font-semibold text-muted">· ton compte</span>}
         </p>
-        {line && <p className={cx('truncate text-[13px]', presence?.activity ? 'text-text/85' : 'text-muted')}>{line}</p>}
+        {line &&
+          (page ? (
+            <a href={page} onClick={follow(page)} className={cx(lineClass, 'hover:text-text')}>
+              {said}
+            </a>
+          ) : (
+            <p className={lineClass}>{said}</p>
+          ))}
       </div>
       <span className="flex shrink-0 items-center gap-1">{children}</span>
     </div>

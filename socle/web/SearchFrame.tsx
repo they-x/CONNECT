@@ -1,7 +1,7 @@
 // Cadre de la recherche, le même dans chaque app : voile, champ, fermeture (Échap, clic à côté, Retour au doigt).
 // L'app fournit ses résultats ; `wide` pour une recherche en vignettes (DISTRACT).
 import { Search, X } from 'lucide-react'
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { cx } from './cx'
 import { useOverlay } from './overlay'
@@ -13,6 +13,8 @@ export interface SearchFrameProps {
   placeholder: string
   /** Touches propres à l'app (flèches, Entrée) ; Échap est déjà traité */
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void
+  /** Collage reconnu par l'app (lien YouTube) */
+  onPaste?: (e: ClipboardEvent<HTMLInputElement>) => void
   /** Boutons à droite du champ, avant « Fermer » */
   actions?: ReactNode
   /** Ligne sous le champ (filtres) */
@@ -21,7 +23,7 @@ export interface SearchFrameProps {
   children: ReactNode
 }
 
-export function SearchFrame({ value, onChange, onClose, placeholder, onKeyDown, actions, filters, wide, children }: SearchFrameProps) {
+export function SearchFrame({ value, onChange, onClose, placeholder, onKeyDown, onPaste, actions, filters, wide, children }: SearchFrameProps) {
   const input = useRef<HTMLInputElement>(null)
   useOverlay(true, onClose)
   useEffect(() => {
@@ -50,6 +52,7 @@ export function SearchFrame({ value, onChange, onClose, placeholder, onKeyDown, 
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             placeholder={placeholder}
             aria-label="Rechercher"
             autoComplete="off"

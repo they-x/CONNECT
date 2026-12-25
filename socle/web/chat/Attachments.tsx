@@ -3,6 +3,7 @@ import { Download, FileText, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { cx } from '../cx'
+import { useOverlay } from '../overlay'
 import type { ChatFile } from '../types'
 import { fileUrl } from './client'
 import { fileSize } from './format'
@@ -79,6 +80,7 @@ export function Attachments({ files }: { files: ChatFile[] }) {
 
 function Lightbox({ files, url, start, onClose }: { files: ChatFile[]; url: (f: ChatFile) => string; start: number; onClose: () => void }) {
   const [i, setI] = useState(start)
+  useOverlay(true, onClose)
   const f = files[i]
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
