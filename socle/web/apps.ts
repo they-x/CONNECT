@@ -3,8 +3,9 @@
 import connectSymbol from './brand/connect.svg'
 import distractSymbol from './brand/distract.svg'
 import organizeSymbol from './brand/organize.svg'
+import type { AppId } from './types'
 
-export type AppId = 'connect' | 'distract' | 'organize'
+export type { AppId }
 
 export interface SuiteApp {
   id: AppId
