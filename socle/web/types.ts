@@ -1,5 +1,7 @@
 // Contrat des canaux sociaux de CONNECT. (même modèle que DISTRACT, server/channel/types.ts de CONNECT)
-import type { AppId } from './apps'
+
+/** Apps de la suite (ici plutôt que dans apps.ts : un serveur peut lire ces types sans charger les logos) */
+export type AppId = 'connect' | 'distract' | 'organize'
 
 export type Id = string
 
