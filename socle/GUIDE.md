@@ -26,7 +26,7 @@ refait aucun : pas de liste d'amis à elle, pas de messagerie séparée, pas de 
 - **Un seul compte** : on se connecte une fois, chaque app reconnaît la personne et ses profils.
 - **Les mêmes amis et les mêmes conversations** dans toutes les apps du canal. Un message envoyé depuis ORGANIZE. arrive
   dans DISTRACT, et inversement.
-- **Les apps se répondent** : un film, un titre ou un livre de DISTRACT, ou une page d'ORGANIZE., partagé dans une
+- **Les apps se répondent** : un film ou un titre de DISTRACT, ou une page d'ORGANIZE., partagé dans une
   conversation, s'affiche comme une carte avec son image et s'ouvre dans l'app qui le possède.
 - **Le lanceur** : depuis n'importe quelle app, le bouton en grille à côté du logo ouvre les autres apps activées pour ce
   compte, et seulement celles-là.
@@ -72,16 +72,20 @@ refait aucun : pas de liste d'amis à elle, pas de messagerie séparée, pas de 
 
 ### Coquille
 
-- **Menu latéral flottant à gauche** (bureau, à partir de 768 px) :
-  - Décollé de 8 px des bords (`--nav-gap`), rayon 10 px, trait fin, fond `#0b0b0b`.
-  - Le contenu est décalé de sa largeur (`--nav-w`). Il se déplie et se replie en rail ; la touche M fait de même.
+- **Menu latéral flottant à gauche** (`SuiteNav`, à partir de 768 px) :
+  - Décollé de 12 px des bords (`--nav-gap`), rayon 10 px, trait fin, fond `#0b0b0b`.
+  - Ouvert (268 px) ou replié en rail d'icônes (76 px) ; le bouton à chevrons et la touche M font de même. Le choix est gardé.
+  - `SuiteNav` pose `--nav-w` : sa largeur, marge gauche comprise, et 0 sur téléphone. Le contenu se décale de cette valeur.
 - **En haut du menu** :
   - Le symbole et le nom de l'app, qui ramènent à l'accueil.
   - Le lanceur de la suite (`SuiteMenu`) juste à côté.
-  - Dessous, le champ de recherche unique : ⌘K, ou « / » dans DISTRACT.
+  - Dessous, le champ de recherche unique : ⌘K ou « / ».
 - **Au milieu du menu** : les sections de l'app, avec leur titre en étiquette mono. Les onglets d'un module vivent ici,
   jamais dans une rangée de boutons en haut de page qui répéterait le menu.
-- **En bas du menu** : la personne (avatar, nom, « Amis · messages »), puis les réglages. Les notifications ont leur pastille rouge.
+- **En bas du menu** : la personne (avatar, nom, une ligne, pastille rouge). Elle ouvre le **volet du compte**
+  (`AccountSheet`, 400 px, contre le menu) : onglets « Moi », « Amis » et « Messages », puis dans « Moi » le statut, le
+  partage d'activité, les raccourcis (réglages, installer l'app, aide…) et **« Se déconnecter »**, toujours tout en bas.
+  CONNECT. n'a pas de messagerie à lui : son volet n'a que « Compte ».
 - **Téléphone** (sous 768 px) :
   - Une barre de 60 px en haut, avec dans l'ordre : le bouton du menu, le logo, la recherche et la personne.
   - Le même menu s'ouvre en tiroir à gauche, et il se ferme à chaque changement de page.
@@ -121,7 +125,21 @@ refait aucun : pas de liste d'amis à elle, pas de messagerie séparée, pas de 
   - Elle s'ouvre dans l'app qui possède le contenu, dans un nouvel onglet s'il s'agit d'une autre app.
   - Un titre de musique se lit sur place dans DISTRACT ; ailleurs, le bouton de lecture ouvre DISTRACT.
 
+### Recherche, clic droit et raccourcis
+
+- **Une seule recherche** (`SearchFrame`) : même fenêtre, mêmes touches (⌘K, « / », flèches, Entrée, Échap). Elle couvre les
+  pages et tous les contenus de l'app.
+- **Clic droit** (`menu/menu.ts`, `ContextMenuHost`) : un objet ouvre ses actions (`contextMenu`), le reste de la page le menu
+  général (`generalMenu` : précédent, suivant, actualiser, accueil, rechercher, réglages). Sur un texte sélectionné, une image
+  ou un lien, les actions qui vont avec. Un champ de saisie garde ses actions couper, copier, coller. Sur téléphone, le même
+  menu s'ouvre en feuille, par un appui long.
+- **Raccourcis** (`useSuiteKeys`) : ⌘K et « / » recherchent, M replie le menu. Jamais pendant la saisie.
+
 ### Fenêtres et menus
+
+- Tout volet, tiroir ou fenêtre passe par `useOverlay` : le bouton Retour d'Android le ferme au lieu de quitter la page.
+- Pas de bouton texte dans une barre ou un contrôle : une icône et son infobulle. Le texte reste dans les menus déroulants et
+  sur l'action principale d'une fenêtre.
 
 - Les volets flottants (`.glass-float`) s'ouvrent près de leur bouton.
 - Ils se ferment par Échap ou par un clic à côté.
@@ -143,7 +161,12 @@ Ils sont dans `socle/web/ui.tsx`. Chaque app pose ses propres liens, et le socle
 | `Skeleton`, `EmptyState`, `LoadFailed` | États de chargement, liste vide, et erreur avec « Réessayer ». |
 | `Avatar` | Photo, ou à défaut l'initiale en Doto sur la couleur du profil (`PROFILE_COLORS`, les mêmes partout). |
 | `SuiteMenu` | Lanceur des apps activées. |
-| `Inbox`, `ChatView`, `MediaCard`… | Messagerie commune (`socle/web/chat`). |
+| `SuiteNav`, `NavGroup`, `NavItem` | Menu latéral, barre et tiroir du téléphone. |
+| `AccountSheet`, `SheetIdentity`, `SheetBlock`, `SheetToggle`, `SheetPresence`, `SheetShortcuts`, `SheetActions` | Volet du compte. |
+| `SearchFrame` | Fenêtre de recherche. |
+| `contextMenu`, `buttonMenu`, `ContextMenuHost`, `PopMenu`, `generalMenu` | Menus : clic droit, bouton « … », page. |
+| `useOverlay`, `useSuiteKeys` | Fermeture par Retour, raccourcis communs. |
+| `Inbox`, `SheetMessages`, `FriendsList`, `ChatView`, `MediaCard`… | Messagerie commune (`socle/web/chat`), page entière ou dans le volet. L'app la branche avec `ChatHostProvider`. |
 
 Un composant entre dans le socle dès qu'au moins deux apps en ont besoin, ou dès qu'il porte un contrat entre apps
 (messages, contenus, lanceur). Sinon il reste dans son app.
@@ -190,8 +213,8 @@ Tout écran prévoit les cas suivants :
 
 - **Réponses, commentaires et commits en français.** Le titre de commit suit la forme « Domaine : description »,
   suivie d'une ligne vide et d'un corps en liste.
-- **Une branche par sujet**, avec une PR vers `master`. **Le propriétaire fusionne** : jamais de fusion ni d'auto-merge
-  par un agent, sauf demande explicite dans la conversation.
+- **Une branche par sujet**, avec une PR vers `master`. **Une demande va jusqu'à la production** : l'agent fusionne lui-même
+  quand la CI passe, met en service, vérifie, puis prévient (consigne du propriétaire, 2026-12-24).
 - **Les versions** sont tenues par chaque dépôt (`versions.json`, `releases/<version>.md`) et indiquées dans `/api/health`.
 - **Le déploiement** est autorisé quand il est la suite logique du travail demandé. On vérifie toujours après :
   `/api/health`, les journaux et une page réelle. On déploie depuis une copie propre du commit, jamais depuis un dossier
@@ -215,7 +238,8 @@ Tout écran prévoit les cas suivants :
   `desktop/ui/socle/` (avec `brand/`, les symboles des apps), puis `src/socle/socle.lock.json` (version, révision, empreintes).
 - **Importer** (site) :
   `@import 'tailwindcss'; @import './socle/fonts.css'; @import './socle/tokens.css'; @import './socle/theme.css';`
-  Les composants s'importent depuis `@/socle`. L'app n'ajoute que ses propres jetons, comme `--nav-w`, ou des couleurs
+  Si le socle est hors de la racine de Vite (CONNECT.), ajouter `@source '…/socle/web'`, sinon ses classes manquent.
+  Les composants s'importent depuis `@/socle`. L'app n'ajoute que ses propres jetons, comme des couleurs
   propres à son métier.
 - **Version** : `socle/VERSION`, en version sémantique. Une modification qui casse quelque chose demande une version
   majeure et la mise à jour de toutes les apps dans la foulée.

@@ -43,14 +43,3 @@ export function messagePreview(m: ChatMessage, meId: string | undefined, others:
   const who = m.authorId === meId ? 'Toi : ' : others.length > 1 ? `${others.find((o) => o.id === m.authorId)?.name ?? '…'} : ` : ''
   return `${who}${snippet(m)}`
 }
-
-/** Notification sociale en mots */
-export function noticeText(kind: string) {
-  return (
-    {
-      friend_request: 'te demande en ami',
-      friend_accepted: 'a accepté ta demande',
-      sent: 't’a envoyé quelque chose',
-    } as Record<string, string>
-  )[kind] ?? 'nouvelle activité'
-}

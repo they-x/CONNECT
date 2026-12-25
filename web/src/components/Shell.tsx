@@ -1,13 +1,17 @@
-// Coque de l'espace connecté : panneau vertical (comme DISTRACT), groupes Compte et Administration, carte du profil.
-import { useQuery } from '@tanstack/react-query'
-import { Activity, AppWindow, Gauge, Inbox, KeyRound, LayoutGrid, LogOut, Mail, Menu, MonitorSmartphone, ScrollText, ShieldCheck, UsersRound, Users, X } from 'lucide-react'
+// Coque de l'espace connecté : le menu de la suite (socle), avec les pages du compte et de l'administration.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AppWindow, LifeBuoy, Mail, MonitorSmartphone, Shield, ShieldCheck } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { Centered } from '@/pages/Public'
 import { api } from '@/lib/api'
 import { authClient } from '@/lib/auth'
 import { dateTime } from '@/lib/format'
-import { cx, Dot, Symbol, Wordmark } from './ui'
+import { ACCOUNT, ADMIN, isOn } from '@/lib/nav'
+import { toast, useToast } from '@/lib/toast'
+import { AccountSheet, AdminBadge, ContextMenuHost, generalMenu, NavGroup, NavItem, SheetActions, SheetIdentity, SheetShortcut, SheetShortcuts, SuiteNav, useSuiteKeys, type ActiveApp } from '../../../socle/web'
+import { SearchOverlay } from './SearchOverlay'
+import { Symbol, Wordmark } from './ui'
 
 export interface Me {
   user: { id: number; name: string; email: string; emailVerified: boolean; image: string | null; role: string | null; twoFactorEnabled: boolean; createdAt: string }
@@ -20,47 +24,6 @@ export interface Me {
 }
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/me'), retry: false })
 
-const ACCOUNT = [
-  { to: '/', label: 'Vue d’ensemble', icon: LayoutGrid, end: true },
-  { to: '/securite', label: 'Sécurité', icon: ShieldCheck },
-  { to: '/appareils', label: 'Appareils', icon: MonitorSmartphone },
-  { to: '/apps', label: 'Apps', icon: AppWindow },
-  { to: '/activite', label: 'Activité', icon: Activity },
-  { to: '/invitations', label: 'Invitations', icon: Mail },
-]
-const ADMIN = [
-  { to: '/admin', label: 'Tableau de bord', icon: Gauge, end: true },
-  { to: '/admin/comptes', label: 'Comptes', icon: Users },
-  { to: '/admin/apps', label: 'Apps clientes', icon: KeyRound },
-  { to: "/admin/canaux", label: "Canaux sociaux", icon: UsersRound },
-  { to: '/admin/groupes', label: 'Groupes', icon: UsersRound },
-  { to: '/admin/demandes', label: 'Demandes', icon: Inbox },
-  { to: '/admin/invitations', label: 'Invitations', icon: Mail },
-  { to: '/admin/activite', label: 'Activité des apps', icon: Activity },
-  { to: '/admin/journal', label: 'Journal', icon: ScrollText },
-]
-
-function Item({ to, label, icon: Icon, end, onClick }: { to: string; label: string; icon: typeof Gauge; end?: boolean; onClick?: () => void }) {
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      onClick={onClick}
-      className={({ isActive }) =>
-        cx('flex h-11 items-center gap-3 rounded-full px-4 text-[14px] font-medium transition-colors', isActive ? 'bg-white text-black' : 'text-muted hover:bg-glass-strong hover:text-text')
-      }
-    >
-      {({ isActive }) => (
-        <>
-          <Icon size={18} aria-hidden />
-          <span className="flex-1 truncate">{label}</span>
-          {isActive && <Dot />}
-        </>
-      )}
-    </NavLink>
-  )
-}
-
 function Avatar({ name, image, size = 40 }: { name: string; image?: string | null; size?: number }) {
   if (image?.startsWith('https://')) return <img src={image} alt="" className="rounded-full object-cover" style={{ width: size, height: size }} />
   return (
@@ -70,103 +33,134 @@ function Avatar({ name, image, size = 40 }: { name: string; image?: string | nul
   )
 }
 
-function Panel({ me, onNav }: { me: Me; onNav?: () => void }) {
-  const isAdmin = me.user.role === 'admin'
-  return (
-    <div className="flex h-full flex-col">
-      <NavLink to="/" onClick={onNav} className="flex items-center gap-3 px-3 pt-2 pb-7" aria-label="CONNECT.">
-        <Symbol className="h-9 w-9" />
-        <Wordmark className="h-[15px] w-auto" />
-      </NavLink>
-      <nav className="flex-1 overflow-y-auto">
-        <p className="label-section mb-2 px-4">Compte</p>
-        <div className="grid gap-1">
-          {ACCOUNT.map((i) => (
-            <Item key={i.to} {...i} onClick={onNav} />
-          ))}
-        </div>
-        {isAdmin && (
-          <>
-            <p className="label-section mt-7 mb-2 px-4">Administration</p>
-            <div className="grid gap-1">
-              {ADMIN.map((i) => (
-                <Item key={i.to} {...i} onClick={onNav} />
-              ))}
-            </div>
-          </>
-        )}
-      </nav>
-      <div className="mt-4 flex items-center gap-3 rounded-[10px] border border-line p-3">
-        <Avatar name={me.user.name} image={me.user.image} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[14px] font-semibold">{me.user.name}</p>
-          <p className="truncate text-[12px] text-muted">{me.user.email}</p>
-        </div>
-        <button
-          type="button"
-          title="Se déconnecter"
-          aria-label="Se déconnecter"
-          className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-glass-strong hover:text-text"
-          onClick={async () => {
-            await authClient.signOut()
-            // Rechargement complet : plus rien de la session (cache des requêtes, état du client) ne survit
-            location.replace('/login')
-          }}
-        >
-          <LogOut size={17} />
-        </button>
-      </div>
-    </div>
-  )
+async function signOut() {
+  await authClient.signOut()
+  // Rechargement complet : plus rien de la session (cache des requêtes, état du client) ne survit
+  location.replace('/login')
 }
+
+const FOLDED = 'connect.menu'
 
 export function Shell() {
   const me = useMe()
   const navigate = useNavigate()
   const loc = useLocation()
-  const [open, setOpen] = useState(false)
+  const qc = useQueryClient()
+  const apps = useQuery({ queryKey: ['suite'], queryFn: () => api<{ apps: ActiveApp[] }>('/me/suite').then((r) => r.apps), staleTime: 5 * 60_000, retry: false, enabled: !!me.data })
+  const [expanded, setExpanded] = useState(() => localStorage.getItem(FOLDED) !== '0')
+  const [drawer, setDrawer] = useState(false)
+  const [sheet, setSheet] = useState(false)
+  const [search, setSearch] = useState<string | null>(null)
+  const message = useToast()
+  const fold = (v: boolean) => {
+    localStorage.setItem(FOLDED, v ? '1' : '0')
+    setExpanded(v)
+  }
 
   useEffect(() => {
     if (me.isError) navigate(`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`, { replace: true })
   }, [me.isError, navigate, loc.pathname, loc.search])
+  useEffect(() => {
+    setDrawer(false)
+    setSheet(false)
+  }, [loc.pathname])
+  useSuiteKeys({
+    search: () => setSearch((s) => (s === null ? '' : null)),
+    menu: () => (matchMedia('(min-width: 768px)').matches ? fold(!expanded) : setDrawer((d) => !d)),
+  })
 
   if (!me.data) return <Centered />
-  const fixed = me.data.session.fixedUntil
+  const { user, session } = me.data
+  const admin = user.role === 'admin'
+  const close = () => setSheet(false)
   return (
-    <div className="min-h-dvh">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[var(--nav-w)] border-r border-line bg-black/80 p-4 backdrop-blur md:block">
-        <Panel me={me.data} />
-      </aside>
-      {/* Téléphone : barre du haut + même panneau en tiroir */}
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line bg-black/85 px-[var(--page-x)] backdrop-blur md:hidden">
-        <NavLink to="/" className="flex items-center gap-2.5">
-          <Symbol className="h-8 w-8" />
-          <Wordmark className="h-[13px] w-auto" />
-        </NavLink>
-        <button type="button" onClick={() => setOpen(true)} aria-label="Menu" className="grid h-10 w-10 place-items-center rounded-full border border-line">
-          <Menu size={19} />
-        </button>
-      </header>
-      {open && (
-        <div className="fixed inset-0 z-40 bg-[var(--overlay)] md:hidden" onClick={() => setOpen(false)}>
-          <div className="h-full w-[290px] max-w-[85vw] border-r border-line bg-black p-4" onClick={(e) => e.stopPropagation()}>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Fermer" className="absolute top-4 right-4 grid h-10 w-10 place-items-center rounded-full border border-line bg-black">
-              <X size={18} />
-            </button>
-            <Panel me={me.data} onNav={() => setOpen(false)} />
-          </div>
-        </div>
-      )}
-      <main className="md:pl-[var(--nav-w)]">
+    <div
+      className="min-h-dvh"
+      onContextMenu={(e) =>
+        generalMenu(e, {
+          navigate,
+          back: (d) => navigate(d),
+          search: (q = '') => setSearch(q),
+          refresh: () => void qc.invalidateQueries(),
+          settings: '/securite',
+          toast,
+        })
+      }
+    >
+      <SuiteNav
+        here="connect"
+        apps={apps.data}
+        name="CONNECT."
+        symbol={(size) => (
+          <span className="block shrink-0" style={{ width: size, height: size }}>
+            <Symbol className="h-full w-full" />
+          </span>
+        )}
+        wordmark={() => <Wordmark className="h-[15px] w-auto" />}
+        Link={Link}
+        expanded={expanded}
+        onExpanded={fold}
+        drawer={drawer}
+        onDrawer={setDrawer}
+        onSearch={() => setSearch('')}
+        person={{
+          name: user.name,
+          avatar: (size) => <Avatar name={user.name} image={user.image} size={size} />,
+          mark: admin && <AdminBadge />,
+          line: 'Compte',
+          badge: 0,
+          open: sheet,
+          onOpen: () => (setDrawer(false), setSheet(!sheet)),
+        }}
+      >
+        <NavGroup label="Compte">
+          {ACCOUNT.map((i) => (
+            <NavItem key={i.to} {...i} active={isOn(loc.pathname, i.to)} />
+          ))}
+        </NavGroup>
+        {admin && (
+          <NavGroup label="Administration">
+            <NavItem to="/admin" label="Administration" icon={Shield} active={loc.pathname.startsWith('/admin')} tabs={ADMIN.map((i) => ({ ...i, active: isOn(loc.pathname, i.to) }))} up />
+          </NavGroup>
+        )}
+      </SuiteNav>
+      <main className="pl-[var(--nav-w)] transition-[padding] duration-300 ease-smooth max-md:pt-[60px]">
         <div className="mx-auto max-w-[1080px] px-[var(--page-x)] pt-10 pb-20 max-md:pt-7">
-          {fixed && (
+          {session.fixedUntil && (
             <p className="mb-6 rounded-[10px] border border-line px-4 py-3 text-[14px] text-muted">
-              Session ouverte par QR code, jusqu’au {dateTime(fixed)}. Les réglages de sécurité sont en lecture seule.
+              Session ouverte par QR code, jusqu’au {dateTime(session.fixedUntil)}. Les réglages de sécurité sont en lecture seule.
             </p>
           )}
           <Outlet context={me.data} />
         </div>
       </main>
+      <AccountSheet
+        tab={sheet ? 'me' : null}
+        onTab={(t) => setSheet(!!t)}
+        social={false}
+        me={
+          <>
+            <SheetIdentity avatar={<Avatar name={user.name} image={user.image} size={56} />} name={user.name} mark={admin && <AdminBadge />} line={user.email} />
+            <div className="mt-5">
+              <SheetShortcuts>
+                <SheetShortcut Link={Link} to="/securite" icon={<ShieldCheck size={18} />} label="Sécurité" onClick={close} />
+                <SheetShortcut Link={Link} to="/appareils" icon={<MonitorSmartphone size={18} />} label="Appareils" onClick={close} />
+                <SheetShortcut Link={Link} to="/apps" icon={<AppWindow size={18} />} label="Apps" onClick={close} />
+                <SheetShortcut Link={Link} to="/invitations" icon={<Mail size={18} />} label="Invitations" onClick={close} />
+                <SheetShortcut Link={Link} to="/aide" icon={<LifeBuoy size={18} />} label="Aide" onClick={close} />
+              </SheetShortcuts>
+            </div>
+            <SheetActions onSignOut={() => void signOut()} />
+          </>
+        }
+      />
+      {search !== null && <SearchOverlay initial={search} admin={admin} apps={apps.data} onClose={() => setSearch(null)} />}
+      <ContextMenuHost onError={toast} />
+      {message && (
+        <p role="status" className="glass-float fixed bottom-6 left-1/2 z-[140] -translate-x-1/2 rounded-[10px] px-4 py-3 text-[14px]">
+          {message}
+        </p>
+      )}
     </div>
   )
 }

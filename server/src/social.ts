@@ -287,6 +287,12 @@ export async function serviceSocial(app: FastifyInstance) {
     }
     return section ? reply.code(404).send({ error: 'unknown' }) : counts
   })
+  // Lanceur de la suite : les apps que ce compte peut ouvrir, vues de l'app qui demande (il faut avoir accès à celle-ci)
+  app.get('/users/:id/suite', async (req, reply) => {
+    const user = Number((req.params as { id: string }).id)
+    if (!Number.isSafeInteger(user) || user <= 0 || !accessOf(user, req.serviceApp!).allowed) return reply.code(404).send({ error: 'not_found' })
+    return { apps: suiteApps(user, req.serviceApp!) }
+  })
   app.get('/social/profiles', async (req, reply) => {
     const user = Number(req.headers['x-connect-user']),
       channel = String(req.headers['x-social-channel'])
@@ -317,6 +323,29 @@ export async function serviceSocial(app: FastifyInstance) {
       return relay(req, reply, actor.r, actor.profile)
     },
   })
+}
+
+/**
+ * Suite : les apps que ce compte peut ouvrir (lanceur, liens entre apps), CONNECT. en tête. « social » = même canal de
+ * messages que l'app qui demande. Ne demande pas de canal : une installation neuve n'en a pas encore.
+ */
+export function suiteApps(user: number, client?: string) {
+  const all = links()
+  const channel = all.find((l) => l.client === client)?.channel
+  const shared = new Set(channel ? all.filter((l) => l.channel === channel).map((l) => l.client) : [])
+  const rows = db.prepare(`SELECT clientId, name, icon, uri FROM oauthClient WHERE NOT COALESCE(disabled,0) AND ${ONE_PER_APP} ORDER BY name`).all() as {
+    clientId: string
+    name: string | null
+    icon: string | null
+    uri: string | null
+  }[]
+  const https = (v: string | null) => (v && /^https:\/\//.test(v) ? v : null)
+  return [
+    { id: 'connect', name: 'CONNECT.', uri: config.publicUrl, icon: null, social: false },
+    ...rows
+      .filter((c) => accessOf(user, c.clientId).allowed)
+      .map((c) => ({ id: c.clientId, name: c.name ?? c.clientId, uri: https(c.uri), icon: https(c.icon), social: shared.has(c.clientId) })),
+  ]
 }
 
 export function socialRoutes(
@@ -387,17 +416,7 @@ export function socialRoutes(
         // Ne demande pas de canal : une installation neuve n'en a pas encore
         if (route === 'apps' && req.method === 'GET') {
           reply.header('Cache-Control', 'private, no-store')
-          const shared = new Set(links().filter((l) => l.channel === link?.channel).map((l) => l.client))
-          const apps = (db.prepare(`SELECT clientId, name, icon, uri FROM oauthClient WHERE NOT COALESCE(disabled,0) AND ${ONE_PER_APP} ORDER BY name`).all() as { clientId: string; name: string | null; icon: string | null; uri: string | null }[])
-            .filter((c) => accessOf(user, c.clientId).allowed)
-            .map((c) => ({
-              id: c.clientId,
-              name: c.name ?? c.clientId,
-              uri: c.uri && /^https:\/\//.test(c.uri) ? c.uri : null,
-              icon: c.icon && /^https:\/\//.test(c.icon) ? c.icon : null,
-              social: shared.has(c.clientId),
-            }))
-          return { apps: [{ id: 'connect', name: 'CONNECT.', uri: config.publicUrl, icon: null, social: false }, ...apps] }
+          return { apps: suiteApps(user, 'organize') }
         }
         if (!link || !authorized(user,'organize',link.channel)) return deny()
         const list = profiles(link.channel,user) as {id:number}[]

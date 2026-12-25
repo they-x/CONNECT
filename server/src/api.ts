@@ -1,4 +1,4 @@
-import { socialRoutes } from "./social"
+import { socialRoutes, suiteApps } from "./social"
 // API de CONNECT. hors Better Auth : espace du compte (appareils, apps autorisées, activité, invitations, QR, durée
 // d'un appareil) et administration (vue d'ensemble, fiche d'un compte, apps clientes et leurs droits, journal).
 // Les comptes eux-mêmes (création, rôle, suspension, mot de passe) passent par le plugin admin de Better Auth.
@@ -176,6 +176,7 @@ export async function apiRoutes(app: FastifyInstance) {
   })
 
   // Sessions des navigateurs (Better Auth les liste aussi ; ici avec la session courante marquée et sans les jetons)
+  app.get('/me/suite', { preHandler: requireUser }, async (req) => ({ apps: suiteApps(uid(req)) }))
   app.get('/me/sessions', { preHandler: requireUser }, async (req) => {
     const rows = db
       .prepare('SELECT id, createdAt, updatedAt, expiresAt, ipAddress, userAgent, fixedUntil FROM session WHERE userId = ? AND expiresAt > ? ORDER BY updatedAt DESC')

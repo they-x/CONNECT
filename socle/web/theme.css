@@ -136,4 +136,56 @@
       transform: translateX(100%);
     }
   }
+  /* Volets, tiroir et menus : entrée brève, sans bibliothèque */
+  .suite-scrim {
+    animation: suite-fade 160ms ease-out;
+  }
+  .suite-sheet {
+    animation: suite-up 220ms var(--ease-smooth);
+  }
+  .suite-drawer {
+    animation: suite-drawer 320ms var(--ease-smooth);
+  }
+  .suite-sheet-side {
+    animation: suite-side 260ms var(--ease-smooth);
+  }
+  .suite-rise {
+    animation: suite-rise 220ms var(--ease-smooth);
+  }
+  @keyframes suite-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes suite-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes suite-drawer {
+    from {
+      transform: translateX(-110%);
+    }
+  }
+  @keyframes suite-side {
+    from {
+      opacity: 0;
+      transform: translateX(-24px);
+    }
+  }
+  @keyframes suite-rise {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .suite-scrim,
+    .suite-sheet,
+    .suite-drawer,
+    .suite-sheet-side,
+    .suite-rise {
+      animation: none;
+    }
+  }
 }

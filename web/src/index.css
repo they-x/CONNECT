@@ -4,11 +4,8 @@
 @import '../../socle/web/fonts.css';
 @import '../../socle/web/tokens.css';
 @import '../../socle/web/theme.css';
-
-:root {
-  /* Menu latéral de CONNECT. (le reste vient du socle) */
-  --nav-w: 268px;
-}
+/* Le socle est hors de la racine de Vite : sans cette ligne, ses classes ne seraient pas générées */
+@source '../../socle/web';
 
 .label-section {
   font-family: var(--font-mono);

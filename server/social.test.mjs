@@ -96,6 +96,10 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   assert.deepEqual(apps.map((x) => x.social), [false, false, true, true])
   assert.equal(apps[2].uri, 'https://distract.inferi.fr')
   assert.equal((await suite(4)).statusCode, 403)
+  // Même liste pour une app de service (DISTRACT), avec les droits du compte
+  const service = (user, client) => app.inject({ url: `/service/users/${user}/suite`, headers: { client } })
+  assert.deepEqual((await service(1, 'distract')).json().apps, apps)
+  assert.equal((await service(4, 'distract')).statusCode, 404)
   const shared = (await app.inject({ url: '/me/social?app=organize', headers: { test: 2 } })).json()
   assert.equal(shared[0].owner, 'distract')
   const chat = await call(2, 'chats', { members: ['1'] })
