@@ -51,12 +51,14 @@ export global Suite {
     public pure function app-symbol(id: string) -> image {
         if id == "connect" { return @image-url("brand/connect.svg"); }
         if id == "distract" { return @image-url("brand/distract.svg"); }
+        if id == "launch" { return @image-url("brand/launch.svg"); }
         return @image-url("brand/organize.svg");
     }
     public pure function app-tagline(id: string) -> string {
         if id == "connect" { return "Compte, accès et appareils"; }
         if id == "distract" { return "Films, musique, vidéos et direct"; }
         if id == "organize" { return "Notes, documents et bases"; }
+        if id == "launch" { return "Packs Minecraft et launchers"; }
         return "";
     }
 }

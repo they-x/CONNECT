@@ -96,6 +96,15 @@ test('deux applications liées partagent un canal, les profils et les canaux res
   assert.deepEqual(apps.map((x) => x.social), [false, false, true, true])
   assert.equal(apps[2].uri, 'https://distract.inferi.fr')
   assert.equal((await suite(4)).statusCode, 403)
+  // Route commune aux autres apps à secret : 401 si l'app s'identifie mal, 403 si le compte n'y a pas accès
+  db.prepare("UPDATE oauthClient SET clientSecret=? WHERE clientId='autre'").run((await import('node:crypto')).createHash('sha256').update('cle').digest('base64url'))
+  const other = (user, secret = 'cle', id = 'autre') => app.inject({ url: `/federation/${id}/apps`, headers: { authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64'), 'x-connect-user': String(user) } })
+  assert.deepEqual((await other(1)).json().apps.map((x) => x.id), apps.map((x) => x.id))
+  assert.equal((await other(4)).statusCode, 403)
+  assert.equal((await other('x')).statusCode, 403)
+  assert.equal((await other(1, 'faux')).statusCode, 401)
+  assert.equal((await other(1, '')).statusCode, 401)
+  assert.equal((await other(1, 'cle', 'inconnue')).statusCode, 401)
   // Même liste pour une app de service (DISTRACT), avec les droits du compte
   const service = (user, client) => app.inject({ url: `/service/users/${user}/suite`, headers: { client } })
   assert.deepEqual((await service(1, 'distract')).json().apps, apps)

@@ -8,7 +8,7 @@
 //   grant <email> <app> [user|admin]        (accès à une app)   ·   revoke <email> <app>
 //   policy <app> <open|invite|request|admins|closed>
 //   create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent] [--logout adresse]… [--mode open|invite|request|admins|closed]
-//                                           [--id identifiant] [--uri adresse de l’app] [--if-missing]
+//                                           [--id identifiant] [--uri adresse de l’app] [--icon image] [--if-missing]
 //   list-clients
 //   import-distract <distract.db> [--secret-file fichier] [--client distract]  (comptes, mots de passe, liaisons, 2FA, invitations, accès ; voir README)
 import { createInterface } from 'node:readline'
@@ -146,10 +146,12 @@ export async function runCli(): Promise<boolean> {
         // Installation automatique : identifiant lisible et adresse de l'app
         const id = flag(args, '--id')
         const uri = flag(args, '--uri')?.replace(/\/$/, '')
+        const icon = flag(args, '--icon')
         const ifMissing = args.includes('--if-missing')
         if (ifMissing) args.splice(args.indexOf('--if-missing'), 1)
         if (id && !/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) throw new Error('--id : minuscules, chiffres et tirets')
         if (uri && !/^https?:\/\//.test(uri)) throw new Error('--uri : adresse complète attendue')
+        if (icon && !/^https:\/\//.test(icon)) throw new Error('--icon : adresse https attendue')
         if (id && db.prepare('SELECT 1 FROM oauthClient WHERE clientId = ?').get(id)) {
           if (!ifMissing) throw new Error('Identifiant déjà pris')
           console.log(`App ${id} déjà enregistrée`)
@@ -185,6 +187,7 @@ export async function runCli(): Promise<boolean> {
         const clientId = id ?? out.client_id
         if (id) db.prepare('UPDATE oauthClient SET clientId = ? WHERE clientId = ?').run(id, out.client_id)
         if (uri) db.prepare('UPDATE oauthClient SET uri = ? WHERE clientId = ?').run(uri, clientId)
+        if (icon) db.prepare('UPDATE oauthClient SET icon = ? WHERE clientId = ?').run(icon, clientId)
         const { isMode, setPolicy } = await import('./access')
         setPolicy(clientId, { mode: isMode(mode) ? mode : 'invite' })
         ;(await import('./auth')).syncClientMetadata()

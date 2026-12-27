@@ -348,6 +348,18 @@ export function suiteApps(user: number, client?: string) {
   ]
 }
 
+/** L'app s'identifie par son secret (Authorization: Basic) */
+function basicClient(auth: string | undefined, id: string) {
+  if (!auth?.startsWith('Basic ')) return false
+  const raw = Buffer.from(auth.slice(6), 'base64').toString()
+  if (!raw.startsWith(id + ':') || raw.length <= id.length + 1) return false
+  const row = db.prepare('SELECT clientSecret FROM oauthClient WHERE clientId=? AND NOT COALESCE(disabled,0)').get(id) as { clientSecret?: string } | undefined
+  // Format du stockage OAuth Provider de Better Auth, SHA-256 en base64url.
+  const digest = Buffer.from(createHash('sha256').update(raw.slice(id.length + 1)).digest('base64url'))
+  const expected = Buffer.from(row?.clientSecret || '')
+  return expected.length === digest.length && timingSafeEqual(expected, digest)
+}
+
 export function socialRoutes(
   app: FastifyInstance,
   full: preHandlerHookHandler,
@@ -393,21 +405,23 @@ export function socialRoutes(
   // jamais fourni par le navigateur. Aucun droit de gestion de comptes ni de création de profil.
   app.register(async (bridge) => {
     uploads(bridge)
+    // Suite, pour toute app à secret sans messagerie (LAUNCH) : les apps que ce compte peut ouvrir. 401 : l'app s'identifie mal ;
+    // 403 : ce compte n'a pas (ou plus) accès à l'app, qui peut alors fermer ses sessions.
+    bridge.get('/federation/:app/apps', async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      const { app: id } = req.params as { app: string }
+      if (!basicClient(req.headers.authorization, id)) return reply.code(401).send({ message: 'App inconnue' })
+      const user = Number(req.headers['x-connect-user'])
+      if (!Number.isSafeInteger(user) || user <= 0 || !accessOf(user, id).allowed) return reply.code(403).send({ message: 'Accès refusé' })
+      return { apps: suiteApps(user, id) }
+    })
     bridge.route({
       method: ['GET','POST','PATCH','DELETE','PUT'],
       url: '/federation/organize/*',
       bodyLimit: 80 * 1024 * 1024,
       handler: async (req,reply) => {
         const deny = () => reply.code(403).send({ message: 'Discussion inaccessible' })
-        const auth = req.headers.authorization
-        if (!auth?.startsWith('Basic ')) return deny()
-        const raw = Buffer.from(auth.slice(6),'base64').toString()
-        if (!raw.startsWith('organize:') || raw.length <= 9) return deny()
-        const row = db.prepare("SELECT clientSecret FROM oauthClient WHERE clientId='organize' AND NOT COALESCE(disabled,0)").get() as {clientSecret?:string} | undefined
-        // Format du stockage OAuth Provider de Better Auth, SHA-256 en base64url.
-        const digest = Buffer.from(createHash('sha256').update(raw.slice(9)).digest('base64url'))
-        const expected = Buffer.from(row?.clientSecret || '')
-        if (expected.length !== digest.length || !timingSafeEqual(expected,digest)) return deny()
+        if (!basicClient(req.headers.authorization, 'organize')) return deny()
         const user = Number(req.headers['x-connect-user'])
         const link = links().find(l => l.client==='organize')
         if (!Number.isSafeInteger(user) || user <= 0 || !accessOf(user, 'organize').allowed) return deny()
