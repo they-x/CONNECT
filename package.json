@@ -18,7 +18,7 @@
     "brand": "python3 brand/make.py"
   },
   "dependencies": {
-    "@better-auth/oauth-provider": "^1.7.7",
+    "@better-auth/oauth-provider": "^1.7.32",
     "@better-auth/passkey": "^1.7.7",
     "@fastify/static": "^10.1.5",
     "@fastify/websocket": "^11.3.8",
