@@ -8,7 +8,7 @@
 //   grant <email> <app> [user|admin]        (accès à une app)   ·   revoke <email> <app>
 //   policy <app> <open|invite|request|admins|closed>
 //   create-client <nom> <web|public|device> <adresse de retour>… [--skip-consent] [--logout adresse]… [--mode open|invite|request|admins|closed]
-//                                           [--id identifiant] [--uri adresse de l’app] [--if-missing]
+//                                           [--id identifiant] [--uri adresse de l’app] [--icon image] [--if-missing]
 //   list-clients
 //   import-distract <distract.db> [--secret-file fichier] [--client distract]  (comptes, mots de passe, liaisons, 2FA, invitations, accès ; voir README)
 import { createInterface } from 'node:readline'
