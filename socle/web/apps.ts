@@ -2,6 +2,7 @@
 // Seule liste des apps connues des clients ; CONNECT dit lesquelles sont activées pour un compte.
 import connectSymbol from './brand/connect.svg'
 import distractSymbol from './brand/distract.svg'
+import launchSymbol from './brand/launch.svg'
 import organizeSymbol from './brand/organize.svg'
 import type { AppId } from './types'
 
@@ -35,6 +36,7 @@ const DEFAULTS: Record<AppId, SuiteApp> = {
   connect: { id: 'connect', name: 'CONNECT.', tagline: 'Compte, accès et appareils', origin: sibling('connect'), symbol: connectSymbol },
   distract: { id: 'distract', name: 'DISTRACT', tagline: 'Films, musique, vidéos et direct', origin: sibling('distract'), symbol: distractSymbol },
   organize: { id: 'organize', name: 'ORGANIZE.', tagline: 'Notes, documents et bases', origin: sibling('organize'), symbol: organizeSymbol },
+  launch: { id: 'launch', name: 'LAUNCH', tagline: 'Packs Minecraft et launchers', origin: sibling('launch'), symbol: launchSymbol },
 }
 
 let suite: Record<AppId, SuiteApp> = { ...DEFAULTS }

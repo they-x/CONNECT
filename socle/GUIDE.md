@@ -65,7 +65,7 @@ refait aucun : pas de liste d'amis à elle, pas de messagerie séparée, pas de 
 - **Marques** :
   - Le nom est en capitales larges très grasses. CONNECT. et ORGANIZE. finissent par un point rouge.
   - Chaque app a un symbole en trame de points : la flamme de 141 points pour DISTRACT, deux anneaux pour CONNECT., une
-    page à puces pour ORGANIZE.
+    page à puces pour ORGANIZE., une fusée pour LAUNCH.
   - Chaque dépôt garde ses sources dans `brand/`, et le socle garde une copie des symboles pour le lanceur.
 
 ## 3. Disposition : chaque chose à la même place, dans chaque app
