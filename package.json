@@ -34,7 +34,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-query": "^5.104.1",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.18.8",
+    "@types/node": "^26.6.12",
     "@types/nodemailer": "^7.0.4",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.18",
