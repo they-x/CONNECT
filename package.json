@@ -2,12 +2,13 @@
   "name": "connect",
   "version": "1.0.0",
   "private": true,
-  "description": "CONNECT. : identité, connexion unique (SSO) et fournisseur OpenID Connect de la suite They X.",
+  "description": "Self-hosted OpenID Connect provider for web, native and device clients, with passkeys, app roles, invitations and access requests.",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "test": "node --test server/*.test.mjs",
     "dev:web": "vite --config web/vite.config.ts",
     "dev:server": "node --watch --experimental-strip-types server/src/index.ts",
     "build:web": "vite build --config web/vite.config.ts",

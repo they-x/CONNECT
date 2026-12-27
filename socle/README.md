@@ -1,21 +1,24 @@
-# Socle de la suite inferi.fr
+# Shared interface kit
 
-Tronc commun des apps branchées sur CONNECT. (DISTRACT, ORGANIZE., et les suivantes). Règles et disposition :
-**[GUIDE.md](GUIDE.md)**. Le socle se modifie ici seulement ; chaque app en garde une copie vérifiée.
+CONNECT maintains the common UI for applications in the they-x suite. See the [design and integration guide](GUIDE.md). Applications carry verified copies so the kit can evolve independently of their releases.
 
-| Dossier | Contenu |
+| Source | Purpose |
 | --- | --- |
-| `web/tokens.css`, `web/theme.css`, `web/fonts.css`, `web/fonts/` | Couleurs, marges, mouvements, correspondance Tailwind 4, surfaces, polices (OFL) |
-| `web/ui.tsx` | Composants communs (boutons, pastilles, en-têtes, états, avatar) |
-| `web/apps.ts`, `web/SuiteMenu.tsx`, `web/brand/` | Les apps de la suite, leurs adresses et symboles, le lanceur des apps activées |
-| `web/nav/`, `web/menu/`, `web/SearchFrame.tsx`, `web/keys.ts`, `web/overlay.ts` | Menu latéral, volet du compte, clic droit, recherche, raccourcis, fermeture par Retour |
-| `web/types.ts`, `web/chat/` | Contrat des canaux sociaux et messagerie commune (conversations, amis, fichiers, GIF, contenus des apps) |
-| `slint/suite.slint` | Les mêmes couleurs, polices, rayons, couleurs de profil, symboles et accroches des apps pour le bureau Slint (les symboles sont copiés de `web/brand` à la synchro) |
-| `sync.mjs`, `check.mjs` | Copie dans une app, et contrôle de la copie |
+| `web/tokens.css`, `web/theme.css`, `web/fonts.css`, `web/fonts/` | Layout, colors, motion, Tailwind theme and locally served OFL fonts |
+| `web/ui.tsx` | Buttons, headers, badges, surfaces and feedback |
+| `web/apps.ts`, `web/SuiteMenu.tsx`, `web/brand/` | App registry, symbols and launcher |
+| `web/nav/`, `web/menu/`, `web/SearchFrame.tsx`, `web/keys.ts`, `web/overlay.ts` | Navigation, account panel, menus, search, shortcuts and back behavior |
+| `web/types.ts`, `web/chat/` | Social channel contracts, messaging and attachments |
+| `slint/suite.slint` | Desktop tokens, typography, symbols and profile colors |
+| `sync.mjs`, `check.mjs` | Copy and integrity checks |
 
-```bash
-node socle/sync.mjs ../ORGANIZE --slint
+From the CONNECT checkout, type-check the kit before syncing. Sync replaces the target’s managed files. Start with a clean target checkout and review the diff.
+
+```sh
+npx tsc -p socle/tsconfig.json
+node socle/sync.mjs ../LAUNCH/frontend
+cd ../LAUNCH/frontend
+node src/socle/check.mjs
 ```
 
-Dans l'app : `node src/socle/check.mjs` (CI, avant un commit) ; `npx tsc -p socle/tsconfig.json` ici pour vérifier le
-socle seul. Version : `VERSION`.
+For a desktop consumer, use `node socle/sync.mjs ../ORGANIZE --slint` from CONNECT. The kit version is in [VERSION](VERSION).

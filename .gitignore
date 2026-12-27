@@ -5,7 +5,20 @@ web/dist/
 *.db-*
 .env
 
-# Réglages propres à une installation
+# Local identity data and installation secrets
+/data/
+auth.secret
+*.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+*.db.*
+*.sqlite*
+*.tar.gz
+.DS_Store
+server/test-*/
 deploy/local.env
 deploy/compose/.env
 deploy/compose/secrets/

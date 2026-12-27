@@ -1,0 +1,34 @@
+name: Bug report
+description: Help us reproduce a problem in CONNECT.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, [send a private report](https://github.com/they-x/CONNECT/security/advisories/new).
+        Use sample data. Remove credentials, tokens, cookies, personal details and private URLs from logs and screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: Source revision or version
+      description: Run `git rev-parse --short HEAD` in your checkout if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Node.js version, browser, deployment method, client type, access policy and sign-in method. Use a fictional domain.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this on a fresh installation?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true

@@ -1,43 +1,27 @@
-# Installer la suite They X. chez soi
+# Optional multi-app deployment
 
-CONNECT. (comptes et accès), DISTRACT (films, musique, vidéos, direct) et ORGANIZE. (notes, documents, bases), reliés entre
-eux. Il faut une machine Linux avec [Docker](https://docs.docker.com/engine/install/), un nom de domaine et les ports 80 et
-443 ouverts. Créer trois entrées DNS vers la machine : `connect.`, `distract.` et `organize.` suivies du domaine.
+For CONNECT alone, use the [standalone Docker guide](../../docs/OPERATIONS.md). This installer is for operators who also have access to DISTRACT or ORGANIZE images or source checkouts.
 
-```bash
-git clone https://github.com/they-x/CONNECT.git && cd CONNECT/deploy/compose
-./install.sh
+Use a Linux host with Docker Compose, OpenSSL, Bash, DNS and inbound ports 80 and 443. Point `connect` and the selected app subdomains at the host. Caddy handles HTTPS. To build locally, place the selected application repositories next to CONNECT.
+
+```sh
+git clone https://github.com/they-x/CONNECT.git
+cd CONNECT/deploy/compose
+./install.sh --build
 ```
 
-Le script demande le domaine, l'e-mail et le mot de passe de l'administrateur, les apps voulues et une clé
-[TMDB](https://www.themoviedb.org/settings/api) (gratuite, pour le Cinéma de DISTRACT). Il tire les secrets au hasard,
-obtient les certificats, enregistre les apps dans CONNECT. et attend que tout réponde. Il se relance sans risque.
+Use `./install.sh` without the flag to pull images if your registry account has access. Choose `distract`, `organize` or both. The script asks for the domain, administrator details and optional TMDB key. It generates service credentials and registers clients. Reuse the same directory for updates.
 
-`./install.sh --build` construit les images au lieu de les télécharger : cloner alors `CONNECT`, `DISTRACT` et `ORGANIZE`
-côte à côte.
+| Location | What to keep |
+| --- | --- |
+| `.env` | Domain names and enabled Compose profiles |
+| `secrets/` | Per-app settings, service credentials and Caddy configuration |
+| Named volumes | CONNECT database, enabled app data and Caddy state |
 
-## Fichiers
+Back up settings and volumes together. See [CONNECT environment options](../connect.env.example) and [social channels](../../docs/CHANNELS.md).
 
-| Où | Quoi |
-|---|---|
-| `.env` | domaines et apps installées (`COMPOSE_PROFILES`) |
-| `secrets/` | secrets et réglages de chaque app, à sauvegarder |
-| volumes `they-x_connect`, `they-x_distract`, `they-x_organize` | données de chaque app, à sauvegarder |
-
-Réglages facultatifs, à ajouter dans `secrets/<app>.env` : [CONNECT.](../connect.env.example), `deploy/ENV.md` de DISTRACT et
-d'ORGANIZE.
-
-## Tous les jours
-
-```bash
-./install.sh                                      # mettre à jour
-docker compose logs -f connect                    # journaux d'une app
-docker compose exec connect node server/dist/index.js invite --app distract --app organize   # inviter quelqu'un
+```sh
+docker compose ps
+docker compose logs --tail 50 connect
+docker compose exec connect node server/dist/index.js list-clients
 ```
-
-Messages communs aux apps : Administration › Canaux sociaux de CONNECT., puis `CONNECT_SOCIAL_CHANNEL` dans
-`secrets/distract.env` ([CANAUX.md](../../CANAUX.md)).
-
-Applications de bureau et mobiles : « Autre serveur » à l'écran de connexion, puis l'adresse de DISTRACT ou d'ORGANIZE.
-
-DISTRACT seul, sans CONNECT. : dépôt DISTRACT, `deploy/compose`.

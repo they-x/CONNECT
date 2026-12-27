@@ -1,9 +1,9 @@
-# CONNECT. en conteneur (VM apps de l'infra INFERI, derrière Traefik).
+# Build the web client and server, then run as the unprivileged Node user.
 #   docker build --build-arg BUILD_REVISION=$(git rev-parse --short=12 HEAD) -t connect:<rev> .
-# Données (base SQLite, auth.secret) dans /data : volume persistant, propriétaire uid 1000 (node).
+# Persist /data (SQLite and auth.secret), owned by uid 1000.
 
 FROM node:22.23-bookworm-slim AS build
-# better-sqlite3 est compilé si aucun binaire précompilé ne correspond
+# Compile better-sqlite3 when a prebuilt binary is unavailable.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -25,5 +25,5 @@ USER node
 EXPOSE 3100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD node -e "fetch('http://127.0.0.1:3100/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-# Commandes d'administration : docker exec -it connect node server/dist/index.js <commande>
+# Administration via docker exec -it connect node server/dist/index.js <command>
 CMD ["node", "server/dist/index.js"]

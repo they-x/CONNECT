@@ -1,4 +1,3 @@
-# Suite They X. chez soi : CONNECT. (comptes) et, au choix, DISTRACT et ORGANIZE. Installation : ./install.sh (README.md)
 name: they-x
 
 services:
@@ -8,13 +7,12 @@ services:
     restart: unless-stopped
     env_file: [secrets/connect.env]
     environment:
-      CONNECT_URL: https://${CONNECT_DOMAIN:?CONNECT_DOMAIN manquant dans .env}
+      CONNECT_URL: https://${CONNECT_DOMAIN:?Set CONNECT_DOMAIN in .env}
       TRUST_PROXY: 172.30.77.2
     volumes: [connect:/data]
     networks:
       suite: { ipv4_address: 172.30.77.10 }
 
-  # HTTPS automatique, et noms de domaine de la suite pour les échanges entre apps (sans repasser par la box)
   caddy:
     image: caddy:2
     restart: unless-stopped
@@ -47,7 +45,6 @@ services:
     networks:
       suite: { ipv4_address: 172.30.77.20 }
 
-  # Jeton d'origine YouTube de DISTRACT (même réseau que lui : 127.0.0.1:4416) et son module yt-dlp
   pot:
     image: brainicism/bgutil-ytdlp-pot-provider:latest
     profiles: [distract]

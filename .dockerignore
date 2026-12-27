@@ -4,3 +4,12 @@ node_modules
 *.env
 .env*
 data
+
+**/secrets/
+**/auth.secret
+**/*.db*
+**/*.key
+**/*.pem
+**/*.log
+**/*.tar.gz
+server/test-*/
